@@ -144,3 +144,18 @@ def test_chat_endpoint_maps_provider_error_to_http_exception(monkeypatch):
         app_main.chat(app_main.ChatRequest(question="What was TCS price yesterday?"))
     assert exc_info.value.status_code == 504
     assert "timed out" in exc_info.value.detail
+
+
+def test_report_gap_is_logged(tmp_path):
+    log = tmp_path / "f.jsonl"
+    args = {"reason": "no email integration", "what_was_missing": "inbox"}
+    provider = FakeProvider(
+        [tool_response("report_gap", args), final("I cannot access your email.")]
+    )
+    result = Agent(provider, build_default_registry(), "sys", FailureLogger(log)).run(
+        "check my emails"
+    )
+    assert result.answer == "I cannot access your email."
+    entry = json.loads(log.read_text().splitlines()[0])
+    assert entry["failure_type"] == "reported_gap"
+    assert json.loads(entry["details"]) == args

@@ -1,4 +1,5 @@
 from .registry import ToolRegistry
+from .report_gap import ReportGap
 
 
 def build_default_registry() -> ToolRegistry:
@@ -12,4 +13,5 @@ def build_default_registry() -> ToolRegistry:
         .register(GetStockPrice())
         .register(GetPortfolio())
         .register(Calculate())
+        .register(ReportGap())
     )

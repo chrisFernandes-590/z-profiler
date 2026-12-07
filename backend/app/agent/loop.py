@@ -61,6 +61,9 @@ class Agent:
                 else:
                     result = self.registry.execute(call.name, call.arguments)
 
+                if call.name == "report_gap" and self.logger:
+                    self.logger.log(question, "reported_gap", call.arguments)
+
                 if not result.ok and self.logger:
                     self.logger.log(
                         question,

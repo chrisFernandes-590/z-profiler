@@ -9,7 +9,10 @@ DATA_FILE = Path(__file__).resolve().parents[2] / "data" / "portfolio.json"
 
 class GetPortfolio(Tool):
     name = "get_portfolio"
-    description = "Return the user's holdings: ticker, quantity and buy price."
+    description = (
+        "Return the user's current stock holdings only: ticker, quantity, buy price. "
+        "Contains NO purchase dates, order history or spending."
+    )
     parameters: ClassVar[dict] = {"type": "object", "properties": {}}
 
     def run(self) -> ToolResult:  # pyright: ignore[reportIncompatibleMethodOverride]
