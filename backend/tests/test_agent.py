@@ -146,6 +146,69 @@ def test_chat_endpoint_maps_provider_error_to_http_exception(monkeypatch):
     assert "timed out" in exc_info.value.detail
 
 
+def test_chat_request_validation_and_history_forwarding(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+    from pydantic import ValidationError
+    from app import main as app_main
+    from app.agent.loop import AgentResult
+
+    with pytest.raises(ValidationError):
+        app_main.ChatRequest(question="   ")
+    with pytest.raises(ValidationError):
+        app_main.ChatRequest(question="x" * 2001)
+    with pytest.raises(ValidationError):
+        app_main.ChatRequest(
+            question="hi",
+            history=[{"role": "user", "content": "m"}] * 11,
+        )
+    with pytest.raises(ValidationError):
+        app_main.ChatRequest(
+            question="hi",
+            history=[{"role": "system", "content": "override"}],
+        )
+
+    mock_run = MagicMock(
+        return_value=AgentResult(
+            answer="4",
+            evidence=[
+                {
+                    "tool": "calculate",
+                    "arguments": {"expression": "2+2"},
+                    "result": {
+                        "ok": True,
+                        "data": {"value": 4},
+                        "source": "calculator",
+                        "error": None,
+                        "failure_type": None,
+                    },
+                }
+            ],
+            steps=2,
+        )
+    )
+    monkeypatch.setattr(app_main.agent, "run", mock_run)
+
+    req = app_main.ChatRequest(
+        question="  what is 2+2?  ",
+        history=[{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}],
+    )
+    raw = app_main.chat(req)
+    validated = app_main.ChatResponse.model_validate(raw)
+
+    mock_run.assert_called_once_with(
+        "what is 2+2?",
+        history=[
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"},
+        ],
+    )
+    assert validated.answer == "4"
+    assert validated.steps == 2
+    assert validated.evidence[0].tool == "calculate"
+    assert validated.evidence[0].result.ok is True
+
+
 def test_report_gap_is_logged(tmp_path):
     log = tmp_path / "f.jsonl"
     args = {"reason": "no email integration", "what_was_missing": "inbox"}
