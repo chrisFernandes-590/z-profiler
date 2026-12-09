@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx2
@@ -58,6 +59,20 @@ class OpenAICompatibleProvider(LLMProvider):
         self.stream = stream
 
     def chat(self, messages, tools=None, *, tool_choice=None) -> LLMResponse:
+        response = next(
+            self._request(messages, tools, tool_choice=tool_choice, emit_deltas=False)
+        )
+        assert isinstance(response, LLMResponse)
+        return response
+
+    def stream_chat(
+        self, messages, tools=None, *, tool_choice=None
+    ) -> Iterator[str | LLMResponse]:
+        return self._request(messages, tools, tool_choice=tool_choice, emit_deltas=True)
+
+    def _request(
+        self, messages, tools, *, tool_choice, emit_deltas: bool
+    ) -> Iterator[str | LLMResponse]:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -70,11 +85,17 @@ class OpenAICompatibleProvider(LLMProvider):
             if tool_choice is not None:
                 kwargs["tool_choice"] = tool_choice
 
+        sent_text = False
         for attempt in range(self.max_retries + 1):
             try:
                 if self.stream:
-                    return self._chat_stream(kwargs)
-                return self._chat_sync(kwargs)
+                    for part in self._chat_stream(kwargs, emit_deltas=emit_deltas):
+                        if isinstance(part, str):
+                            sent_text = True
+                        yield part
+                else:
+                    yield self._chat_sync(kwargs)
+                return
             except APITimeoutError as e:
                 logger.error("LLM request timed out (model=%s): %s", self.model, e)
                 raise LLMProviderError(
@@ -90,7 +111,8 @@ class OpenAICompatibleProvider(LLMProvider):
                     kind="auth",
                 ) from e
             except (RateLimitError, InternalServerError, APIConnectionError) as e:
-                if attempt == self.max_retries:
+                # Restarting after text was sent would repeat or change the answer.
+                if sent_text or attempt == self.max_retries:
                     logger.error(
                         "LLM call failed after %d attempt(s) (model=%s): %s",
                         attempt + 1,
@@ -144,7 +166,9 @@ class OpenAICompatibleProvider(LLMProvider):
             model=self.model,
         )
 
-    def _chat_stream(self, kwargs: dict[str, Any]) -> LLMResponse:
+    def _chat_stream(
+        self, kwargs: dict[str, Any], *, emit_deltas: bool
+    ) -> Iterator[str | LLMResponse]:
         stream_kwargs = {
             **kwargs,
             "stream": True,
@@ -178,8 +202,6 @@ class OpenAICompatibleProvider(LLMProvider):
                 if choice.finish_reason is not None:
                     finish_reason = choice.finish_reason
                 delta = choice.delta
-                if getattr(delta, "content", None):
-                    text_parts.append(delta.content)
                 for tc in getattr(delta, "tool_calls", None) or []:
                     idx = tc.index if tc.index is not None else len(tool_acc)
                     entry = tool_acc.setdefault(
@@ -193,6 +215,10 @@ class OpenAICompatibleProvider(LLMProvider):
                             entry["name"] += fn.name
                         if getattr(fn, "arguments", None):
                             entry["arguments"] += fn.arguments
+                if getattr(delta, "content", None):
+                    text_parts.append(delta.content)
+                    if emit_deltas and not tool_acc and finish_reason != "tool_calls":
+                        yield delta.content
         finally:
             close = getattr(stream, "close", None)
             if callable(close):
@@ -210,7 +236,7 @@ class OpenAICompatibleProvider(LLMProvider):
             (entry["id"], entry["name"], entry["arguments"] or "{}")
             for _, entry in sorted(tool_acc.items())
         ]
-        return _build_llm_response(
+        yield _build_llm_response(
             text=text,
             raw_calls=raw_calls,
             finish_reason=finish_reason,

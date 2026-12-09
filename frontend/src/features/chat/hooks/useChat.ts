@@ -138,6 +138,9 @@ export function useChat() {
           signal,
           onEvent: (event) => {
             updateAssistantMessage(assistantId, (msg) => {
+              if (event.type === "delta") {
+                return { ...msg, content: msg.content + event.text };
+              }
               const nextLogs = applyStreamEvent(msg.stepsLog ?? [], event);
               if (event.type === "final") {
                 return {
@@ -159,6 +162,8 @@ export function useChat() {
               }
               return {
                 ...msg,
+                // Text from a turn that calls tools is superseded by the next answer.
+                content: event.type === "tool_call" ? "" : msg.content,
                 stepsLog: nextLogs,
               };
             });

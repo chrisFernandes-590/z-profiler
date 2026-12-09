@@ -1,119 +1,142 @@
 # Z-Profiler
 
-A privacy-first, read-only AI agent with a single search bar. Ask about your stocks, spending, email and documents in plain language. The agent decides at question time which tools to call, and every answer shows its source.
+A privacy-first, read-only personal data assistant with a single chat interface. Ask about your stocks, portfolio P&L, spending, or calculations in plain language. The agent decides at question time which tools to call, streams its progress, and grounds every number in tool output.
 
-> **Status:** early development (backend working, UI in progress). Not financial advice.
-
-<!-- Add a screenshot or a short GIF here as soon as the React UI exists. A visual at the top matters more than any text. -->
+> **Status:** working FastAPI streaming backend + React UI (`frontend/`). Read-only by design; not financial advice.
 
 ## Why this project
 
-Most "chat with your data" demos hard-code features and let the model guess numbers. This project takes a different approach:
+Most "chat with your data" demos hard-code screens and let the model guess numbers. Z-Profiler takes a different approach:
 
-- **Nothing is predefined.** There is no stock tab or purchases tab. The model picks tools per question.
-- **Numbers come from tools, never from the model's memory.** All arithmetic goes through a calculator tool.
-- **Every answer shows evidence:** which tool ran, with what input, and where the data came from.
-- **Model-agnostic.** Switch between NVIDIA NIM, a local Ollama model, or any OpenAI-compatible API by editing `.env`.
-- **It tracks its own failures.** When it can't answer, it logs why, so the next thing to build comes from real usage.
+- **Nothing is predefined.** There is no stock tab or portfolio tab — the agent picks tools per question.
+- **Numbers come from tools, never from the model's memory.** All arithmetic goes through `calculate`, and market prices come from live `yfinance` lookups.
+- **Live execution visibility.** The UI streams agent steps and tool calls in real time (with a `Debug` toggle showing raw tool arguments and sources).
+- **Model-agnostic.** Switch between NVIDIA NIM, a local Ollama model, or any OpenAI-compatible endpoint via `.env`.
+- **Self-logging failures.** Missing data sources (`report_gap`), tool errors, budget exhaustion, and typed LLM errors (`llm_timeout`, `llm_auth`, `llm_rate_limit`, etc.) are logged to `backend/data/failures.jsonl`.
 
 ## Progress
 
 - [x] Class-based backend: `LLMProvider`, `Tool`, `ToolRegistry`, `Agent`
-- [x] Providers: NVIDIA NIM, Ollama, generic OpenAI-compatible
-- [x] Tools: stock price (yfinance), portfolio (local JSON), safe calculator
-- [x] Failure log with PII masking (`data/failures.jsonl`)
-- [x] Offline tests using a fake model provider
-- [ ] Conversation history (`/chat` is currently stateless)
-- [ ] `report_gap` tool so refusals are logged
-- [ ] React UI with evidence panel
+- [x] Providers: NVIDIA NIM, Ollama, generic OpenAI-compatible (`OpenAICompatibleProvider`)
+- [x] Tools: `get_stock_price` (`yfinance` + Nifty 50 / Sensex aliases), `get_portfolio`, `get_portfolio_summary` (concurrent P&L), safe `calculate`, `report_gap`
+- [x] Conversation history (`history` up to 10 messages on `/chat` and `/chat/stream`)
+- [x] Streaming NDJSON endpoint (`POST /chat/stream`) and `Agent.run_stream`
+- [x] Loop `Budget` (`max_steps=12`, `max_tokens=20_000`, `max_seconds=45.0`) with forced tool-free wrap-up (`tool_choice="none"`) and per-request tool caching
+- [x] Hardened LLM client: internal `stream=True` with wall-clock timeout (`45s`), `max_tokens=4096`, truncation guard for thinking models, no timeout retries, and typed `LLMProviderError` kinds
+- [x] Failure log with PII masking (`backend/data/failures.jsonl`)
+- [x] Offline test suite (`backend/tests/test_agent.py`) + query eval harness (`backend/tests/queries.json`, `test_queries.py`)
+- [x] React + Vite + Tailwind streaming UI (`frontend/`) with live step/tool progress and `Debug` toggle
 - [ ] Gmail search (read-only)
 - [ ] Bank / UPI statement tool (CSV)
-- [ ] Evaluation set and model comparison
-- [ ] Short demo video
+- [ ] Multi-agent workflow & model comparison benchmark
+- [ ] Proactive alerts
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  UI["React search bar"] --> API["FastAPI /chat"]
-  API --> AG["Agent loop"]
-  AG --> LLM["LLMProvider (NIM, Ollama, any OpenAI-compatible)"]
-  AG --> REG["Tool registry"]
-  REG --> T1["Stock prices"]
-  REG --> T2["Portfolio"]
-  REG --> T3["Calculator"]
-  AG --> LOG["Failure log"]
+  UI["React UI (Vite + Tailwind)"] -->|"POST /chat/stream (NDJSON)"| API["FastAPI (backend/app/main.py)"]
+  API --> AG["Agent loop (Budget + run_stream)"]
+  AG -->|"stream=True, max_tokens=4096"| LLM["LLMProvider (NIM, Ollama, OpenAI-compatible)"]
+  AG --> REG["ToolRegistry"]
+  REG --> T1["get_stock_price"]
+  REG --> T2["get_portfolio / get_portfolio_summary"]
+  REG --> T3["calculate"]
+  REG --> T4["report_gap"]
+  AG --> LOG["FailureLogger (data/failures.jsonl)"]
 ```
 
-Three base classes keep it extensible:
+Three base classes keep the backend extensible:
 
 | Layer | Base class | Adding something new |
 |---|---|---|
-| Models | `LLMProvider` | Subclass it, add one line in `llm/factory.py` |
-| Tools | `Tool` | Subclass it, add one line in `tools/__init__.py` |
-| Agent | `Agent` | Never changes |
+| Models | `LLMProvider` (`backend/app/llm/base.py`) | Subclass it, add one line in `backend/app/llm/factory.py` |
+| Tools | `Tool` (`backend/app/tools/base.py`) | Subclass it, register it in `backend/app/tools/__init__.py` |
+| Agent | `Agent` (`backend/app/agent/loop.py`) | Handles steps, budgets, caching, streaming, and logging |
 
 ## Design decisions
 
-- **Hand-written agent loop** (about 100 lines) instead of a framework, so every step is visible and debuggable.
-- **OpenAI-style messages as the internal format**, since most providers support it.
-- **Tools never crash the agent.** Errors come back as a `ToolResult` with a failure type.
-- **Write actions need confirmation** (`requires_confirmation = True`) and are blocked by default.
+- **Hand-written agent loop** instead of an orchestration framework, so every step, token count, and error is explicit and debuggable.
+- **OpenAI-style messages as the internal format**, compatible across NIM, Ollama, and OpenAI-compatible servers.
+- **Tools never crash the agent.** Failures return a `ToolResult` with an explicit `failure_type`, while provider errors raise `LLMProviderError` with an HTTP `status_code` and `kind` (`timeout`, `auth`, `rate_limit`, `connection`, `http_<status>`, `truncated`, `empty_response`).
+- **Bounded agent budget & per-request tool caching.** `Agent` enforces `max_steps=12`, `max_tokens=20_000`, and `max_seconds=45.0`, deduplicates repeated tool calls within a turn, and runs a final tool-free wrap-up if a budget limit is reached.
+- **Internal LLM streaming & no timeout retries.** `OpenAICompatibleProvider` streams tokens internally (`stream=True`) with a `45s` wall-clock timeout and `max_tokens=4096`, does not retry `APITimeoutError` or `AuthenticationError`, and checks for empty truncated reasoning responses (`finish_reason == "length"` with empty content). The frontend waits `120s` (`AbortSignal.timeout(120_000)`) so backend errors reach the UI before the browser aborts.
+- **Write actions blocked by default** (`requires_confirmation = True` on `Tool`).
 - **Tool output is treated as data, never instructions**, as a defense against prompt injection.
 
 ## Lessons from testing
 
-Real failures found so far, each now a permanent test case:
+Real failures caught during development, reflected in prompt rules, tools, and `backend/tests/queries.json`:
 
-| Query | What went wrong | Fix |
+| Query / Case | What went wrong | Fix |
 |---|---|---|
-| "Is it down?" with no context | Model guessed a stock instead of asking | Prompt rule to ask when vague, plus conversation history |
-| "What was my last purchase?" | Answered from the portfolio file, which has no purchase data | Tool descriptions now state what they do *not* contain |
-| "How much did I spend on Zomato?" | Searched the wrong data source | Prompt rule: never substitute a different source |
+| `"Is it down?"` with no context | Model guessed a stock instead of asking | Prompt rule to ask one short clarifying question, plus conversation history |
+| `"What was my last purchase?"` | Answered from the portfolio file, which has no purchase history | `get_portfolio` description explicitly states it has no dates/spending; `report_gap` logs missing sources |
+| `"How much did I spend on Zomato?"` | Substituted portfolio holdings for spending data | Prompt rule forbids substituting data sources for spending/purchase queries |
+| `"Nifty.NS"` / `"NIFTY.NS"` & portfolio P&L | Ticker lookup failed on index names and required many sequential steps | `resolve_ticker` aliases (`^NSEI`, `^BSESN`) + concurrent `get_portfolio_summary` tool |
+| 12-coin reasoning prompt on thinking model | `APITimeoutError` after hitting the old 20s non-streaming timeout + retry | Internal `stream=True`, 45s timeout (120s frontend), `max_tokens=4096`, no timeout retry, `llm_timeout`/`llm_truncated` error kinds |
 
 ## Evaluation
 
-> Fill this in once the test set exists. Even a small table is more convincing than claims.
+Test cases live in `backend/tests/queries.json` (currently 5 queries covering ambiguity, missing data/gap reporting, live stock lookup, and worst-case reasoning timeout/truncation behavior).
 
-| Model | Tool-call accuracy | Correct refusals | Avg. latency |
-|---|---|---|---|
-| TBD | TBD | TBD | TBD |
-
-Test set: `backend/tests/queries.json` (target: 50 queries covering lookups, math, missing data, ambiguity and refusals).
+| Suite | Scope | Command |
+|---|---|---|
+| Offline unit suite | 24 unit/schema tests using `FakeProvider` & mocked SDK errors | `python -m pytest -v` |
+| Live LLM eval | Runs `tests/queries.json` against the configured `.env` provider | `$env:RUN_LIVE_EVAL="1"; python -m pytest tests/test_queries.py -v` |
 
 ## Privacy and safety
 
-- Read-only by default; no sending, deleting or moving anything.
-- Card and account numbers are masked before logging.
-- On a hosted model, your prompts leave your machine. For fully local use, set `LLM_PROVIDER=ollama`.
-- Secrets live in `.env`, which is gitignored.
+- Read-only by default; no sending, deleting, or modifying external accounts.
+- Card-like and long numeric sequences (9–19 digits) are masked to `[CARD]` / `[NUMBER]` in `backend/data/failures.jsonl`.
+- On hosted providers (e.g., NVIDIA NIM), prompts leave your machine. For fully local use, set `LLM_PROVIDER=ollama` in `backend/.env`.
+- Secrets live in `backend/.env`, which is gitignored.
 
 ## Setup (Windows)
 
+### 1. Backend
+
 ```powershell
-git clone <your-repo-url>
-cd ask-my-life\backend
+cd z-profiler\backend
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-copy .env.example .env      # then add your API key
-python -m pytest            # tests run offline
+copy .env.example .env      # set LLM_BASE_URL, LLM_API_KEY, LLM_MODEL (and optional LLM_PROVIDER)
+python check_llm.py         # quick NIM connectivity check
+python -m pytest -v         # offline unit tests
 uvicorn app.main:app --reload
 ```
 
-Open `http://localhost:8000/docs` and try `POST /chat`.
+API endpoints on `http://localhost:8000`:
+- `GET /health`
+- `POST /chat` (JSON `ChatResponse`)
+- `POST /chat/stream` (NDJSON events: `step`, `tool_call`, `tool_result`, `final`, `error`)
+
+### 2. Frontend
+
+```powershell
+cd z-profiler\frontend
+bun install
+bun run dev
+```
+
+Open `http://localhost:5173`. Optional checks:
+
+```powershell
+bun run build
+bun run lint
+```
 
 ## Known limitations
 
-- Free hosted models are rate-limited, and some handle tool calling poorly.
-- Each question takes several model round trips, so answers can take around 10 seconds.
-- No real email or bank data yet.
+- Free hosted models can vary in latency or hit rate limits; thinking models spend completion tokens on `reasoning_content` before emitting final text.
+- Pure heavy reasoning prompts without tools can still hit the `45s` / `4096`-token ceiling and return a clean `llm_timeout` or `llm_truncated` error.
+- Portfolio holdings currently come from a sample local file (`backend/data/portfolio.json`); no real email or bank statement integration is connected yet.
 
 ## Roadmap
 
-1. Conversation memory and `report_gap`
-2. React UI with evidence panel
-3. Gmail, then bank statements
-4. Multi-agent workflow
-5. Evaluation across several models
-6. Proactive alerts ("your electricity bill is 30% higher")
+1. Gmail search integration (read-only)
+2. Bank / UPI statement ingestion (CSV)
+3. Larger evaluation set (`queries.json`) and cross-model comparison table
+4. Multi-agent workflow and proactive spending/portfolio alerts
+5. Demo recording

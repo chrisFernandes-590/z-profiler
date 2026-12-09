@@ -515,6 +515,37 @@ def test_provider_stream_assembles_tool_calls_text_and_usage():
     stream_mock.close.assert_called_once()
 
 
+def test_agent_emits_text_while_provider_stream_is_open():
+    provider = OpenAICompatibleProvider("https://example.com/v1", "k", "m")
+
+    def chunk(content, finish_reason=None):
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason=finish_reason,
+                    delta=SimpleNamespace(content=content, tool_calls=None),
+                )
+            ],
+            usage=None,
+        )
+
+    stream_mock = MagicMock()
+    stream_mock.__iter__.return_value = iter([chunk("Hel"), chunk("lo", "stop")])
+    provider.client = MagicMock()
+    provider.client.chat.completions.create.return_value = stream_mock
+
+    events = Agent(provider, build_default_registry(), "sys").run_stream("Say hello")
+
+    assert next(events)["type"] == "step"
+    assert next(events) == {"type": "delta", "text": "Hel"}
+    stream_mock.close.assert_not_called()
+    assert next(events) == {"type": "delta", "text": "lo"}
+    assert list(events) == [
+        {"type": "final", "answer": "Hello", "evidence": [], "steps": 1}
+    ]
+    stream_mock.close.assert_called_once()
+
+
 def test_provider_stream_wall_clock_timeout(monkeypatch):
     ticks = iter([0.0, 10.0])
     monkeypatch.setattr("app.llm.openai_compatible_api.time.monotonic", lambda: next(ticks))

@@ -62,6 +62,11 @@ export const FinalEventSchema = z.object({
   steps: z.number(),
 });
 
+const TextDeltaEventSchema = z.object({
+  type: z.literal("delta"),
+  text: z.string(),
+});
+
 export const ErrorEventSchema = z.object({
   type: z.literal("error"),
   detail: z.string(),
@@ -72,6 +77,7 @@ export const ChatStreamEventSchema = z.discriminatedUnion("type", [
   StepEventSchema,
   ToolCallEventSchema,
   ToolResultEventSchema,
+  TextDeltaEventSchema,
   FinalEventSchema,
   ErrorEventSchema,
 ]);

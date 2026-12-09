@@ -2,7 +2,7 @@ import inspect
 import json
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -85,17 +85,33 @@ class Agent:
         if self.logger:
             self.logger.log(question, failure_type, details)
 
-    def _chat_wrapup(self, messages: list[dict]) -> LLMResponse:
-        if self._supports_tool_choice():
-            return self.provider.chat(
-                messages, self.registry.schemas(), tool_choice="none"
-            )
-        return self.provider.chat(messages, tools=None)
+    def _chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None,
+        *,
+        tool_choice: str | None = None,
+        emit_deltas: bool,
+    ) -> Generator[dict[str, Any], None, LLMResponse]:
+        if not emit_deltas:
+            if tool_choice is None:
+                return self.provider.chat(messages, tools)
+            return self.provider.chat(messages, tools, tool_choice=tool_choice)
+
+        for part in self.provider.stream_chat(messages, tools, tool_choice=tool_choice):
+            if isinstance(part, LLMResponse):
+                return part
+            yield {"type": "delta", "text": part}
+        raise RuntimeError("Model stream ended without a response")
 
     def run_stream(
-        self, question: str, history: list[dict] | None = None
+        self,
+        question: str,
+        history: list[dict] | None = None,
+        *,
+        emit_deltas: bool = True,
     ) -> Iterator[dict[str, Any]]:
-        """Run the agent loop within Budget, yielding step, tool, and final events."""
+        """Run the agent loop, yielding progress, text chunks, and a final answer."""
         messages = [
             {"role": "system", "content": self.system_prompt},
             *(history or []),
@@ -125,7 +141,9 @@ class Agent:
                 "message": f"Agent step {step}/{budget.max_steps}",
             }
             try:
-                resp = self.provider.chat(messages, self.registry.schemas())
+                resp = yield from self._chat(
+                    messages, self.registry.schemas(), emit_deltas=emit_deltas
+                )
             except Exception as e:
                 logger.error("Provider error on step %d: %s", step, e)
                 self._log_provider_error(question, step, e)
@@ -225,7 +243,13 @@ class Agent:
             }
         )
         try:
-            resp = self._chat_wrapup(messages)
+            tool_choice = "none" if self._supports_tool_choice() else None
+            resp = yield from self._chat(
+                messages,
+                self.registry.schemas() if tool_choice else None,
+                tool_choice=tool_choice,
+                emit_deltas=emit_deltas,
+            )
         except Exception as e:
             logger.error("Provider error during wrap-up: %s", e)
             self._log_provider_error(question, budget.steps, e, wrapup=True)
@@ -252,7 +276,7 @@ class Agent:
     def run(self, question: str, history: list[dict] | None = None) -> AgentResult:
         """Run the agent loop to completion and return the final AgentResult."""
         final_event: dict[str, Any] | None = None
-        for event in self.run_stream(question, history=history):
+        for event in self.run_stream(question, history=history, emit_deltas=False):
             if event["type"] == "final":
                 final_event = event
         if final_event is None:

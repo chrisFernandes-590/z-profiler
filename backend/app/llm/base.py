@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,3 +54,16 @@ class LLMProvider(ABC):
         *,
         tool_choice: str | None = None,
     ) -> LLMResponse: ...
+
+    def stream_chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        *,
+        tool_choice: str | None = None,
+    ) -> Iterator[str | LLMResponse]:
+        """Yield optional text chunks followed by the completed response."""
+        if tool_choice is None:
+            yield self.chat(messages, tools)
+        else:
+            yield self.chat(messages, tools, tool_choice=tool_choice)
