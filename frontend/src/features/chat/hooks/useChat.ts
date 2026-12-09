@@ -1,6 +1,12 @@
-import { useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { uploadArtifact } from "../api/artifacts";
 import { streamChat } from "../api/send-chat";
+import {
+  MAX_ARTIFACT_BYTES,
+  MAX_CHAT_ATTACHMENTS,
+  type Artifact,
+} from "../schemas/artifact-schema";
 import {
   type ChatResponse,
   type ChatStreamEvent,
@@ -26,6 +32,7 @@ export interface AgentStepEntry {
 
 export interface ChatMessage extends Message {
   id: string;
+  files?: Artifact[];
   status?: "streaming" | "done" | "error";
   stepsLog?: AgentStepEntry[];
   evidence?: Evidence[];
@@ -38,6 +45,8 @@ interface SendVariables {
   question: string;
   history: Message[];
   signal: AbortSignal;
+  chatId?: string;
+  attachmentIds?: string[];
 }
 
 function applyStreamEvent(
@@ -116,9 +125,22 @@ function applyStreamEvent(
   return logs;
 }
 
-export function useChat() {
+export function useChat(attachmentsEnabled = false) {
+  const queryClient = useQueryClient();
+  const [chatId, setChatId] = useState(() =>
+    attachmentsEnabled ? crypto.randomUUID() : undefined,
+  );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<Artifact[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  const uploadRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    uploadRef.current?.abort();
+  }, []);
 
   const updateAssistantMessage = (
     assistantId: string,
@@ -131,15 +153,24 @@ export function useChat() {
 
   const mutation = useMutation<ChatResponse, Error, SendVariables>({
     retry: false,
-    mutationFn: ({ assistantId, question, history, signal }) =>
+    mutationFn: ({ assistantId, question, history, signal, chatId, attachmentIds }) =>
       streamChat(
-        { question, history },
+        { question, history, chat_id: chatId, attachment_ids: attachmentIds },
         {
           signal,
           onEvent: (event) => {
+            if (event.type === "artifact" && !signal.aborted) {
+              void queryClient.invalidateQueries({ queryKey: ["files"] });
+            }
             updateAssistantMessage(assistantId, (msg) => {
               if (event.type === "delta") {
                 return { ...msg, content: msg.content + event.text };
+              }
+              if (event.type === "artifact") {
+                const files = msg.files ?? [];
+                return files.some((file) => file.id === event.file.id)
+                  ? msg
+                  : { ...msg, files: [...files, event.file] };
               }
               const nextLogs = applyStreamEvent(msg.stepsLog ?? [], event);
               if (event.type === "final") {
@@ -185,9 +216,54 @@ export function useChat() {
     },
   });
 
+  const attachFiles = async (incoming: File[]) => {
+    if (!chatId || !incoming.length || uploadRef.current || mutation.isPending) return;
+    const errors: string[] = [];
+    const candidates = incoming.filter((file) => {
+      if (file.size <= MAX_ARTIFACT_BYTES) return true;
+      errors.push(`${file.name} exceeds the 10 MiB limit.`);
+      return false;
+    });
+    const remaining = MAX_CHAT_ATTACHMENTS - pendingFiles.length;
+    if (candidates.length > remaining) {
+      errors.push(`Attach up to ${MAX_CHAT_ATTACHMENTS} files per message.`);
+    }
+    const files = candidates.slice(0, remaining);
+    setUploadError(errors.join(" "));
+    if (!files.length) return;
+
+    const controller = new AbortController();
+    uploadRef.current = controller;
+    setIsUploading(true);
+    try {
+      for (const file of files) {
+        try {
+          const saved = await uploadArtifact(file, controller.signal);
+          if (controller.signal.aborted) return;
+          setPendingFiles((current) => [...current, saved]);
+          void queryClient.invalidateQueries({ queryKey: ["files"] });
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          const detail = error instanceof Error ? error.message : "Could not upload this file.";
+          errors.push(`${file.name}: ${detail}`);
+        }
+      }
+      setUploadError(errors.join(" "));
+    } finally {
+      if (uploadRef.current === controller) {
+        uploadRef.current = null;
+        setIsUploading(false);
+      }
+    }
+  };
+
+  const removePendingFile = (id: string) => {
+    setPendingFiles((files) => files.filter((file) => file.id !== id));
+  };
+
   const submit = (rawQuestion: string) => {
     const question = rawQuestion.trim();
-    if (!question || mutation.isPending) return;
+    if (!question || mutation.isPending || uploadRef.current) return;
 
     // Strip UI-only fields and cap at the last 10 completed messages
     const history: Message[] = messages
@@ -206,6 +282,7 @@ export function useChat() {
         id: userId,
         role: "user",
         content: question,
+        files: pendingFiles,
       },
       {
         id: assistantId,
@@ -215,24 +292,40 @@ export function useChat() {
         stepsLog: [],
       },
     ]);
+    setPendingFiles([]);
+    setUploadError("");
 
     mutation.mutate({
       assistantId,
       question,
       history,
       signal: controller.signal,
+      chatId,
+      attachmentIds: pendingFiles.length ? pendingFiles.map((file) => file.id) : undefined,
     });
   };
 
   const reset = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    uploadRef.current?.abort();
+    uploadRef.current = null;
+    setChatId(attachmentsEnabled ? crypto.randomUUID() : undefined);
+    setPendingFiles([]);
+    setIsUploading(false);
+    setUploadError("");
     setMessages([]);
     mutation.reset();
   };
 
   return {
     messages,
+    chatId,
+    pendingFiles,
+    attachFiles,
+    removePendingFile,
+    isUploading,
+    uploadError,
     submit,
     reset,
     isPending: mutation.isPending,

@@ -1,4 +1,5 @@
 import z from "zod";
+import { ArtifactSchema, MAX_CHAT_ATTACHMENTS } from "./artifact-schema";
 
 export const MessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
@@ -8,6 +9,8 @@ export const MessageSchema = z.object({
 export const ChatRequestSchema = z.object({
   question: z.string().trim().min(1).max(2000),
   history: z.array(MessageSchema).max(10),
+  chat_id: z.uuid().optional(),
+  attachment_ids: z.array(z.uuid()).max(MAX_CHAT_ATTACHMENTS).optional(),
 });
 
 export const ToolResultSchema = z.object({
@@ -28,6 +31,7 @@ export const ChatResponseSchema = z.object({
   answer: z.string(),
   evidence: z.array(EvidenceSchema),
   steps: z.number(),
+  artifacts: z.array(ArtifactSchema).optional(),
 });
 
 export const StepEventSchema = z.object({
@@ -73,6 +77,11 @@ export const ErrorEventSchema = z.object({
   status_code: z.number().optional(),
 });
 
+const ArtifactEventSchema = z.object({
+  type: z.literal("artifact"),
+  file: ArtifactSchema,
+});
+
 export const ChatStreamEventSchema = z.discriminatedUnion("type", [
   StepEventSchema,
   ToolCallEventSchema,
@@ -80,6 +89,7 @@ export const ChatStreamEventSchema = z.discriminatedUnion("type", [
   TextDeltaEventSchema,
   FinalEventSchema,
   ErrorEventSchema,
+  ArtifactEventSchema,
 ]);
 
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;

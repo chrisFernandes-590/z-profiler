@@ -162,13 +162,14 @@ class Agent:
 
             messages.append(resp.assistant_message)
             for call in resp.tool_calls:
-                logger.info("Calling tool %s(%s)", call.name, call.arguments)
+                visible_arguments = self.registry.visible_arguments(call.name, call.arguments)
+                logger.info("Calling tool %s(%s)", call.name, visible_arguments)
                 yield {
                     "type": "tool_call",
                     "step": step,
                     "call_id": call.id,
                     "tool": call.name,
-                    "arguments": call.arguments,
+                    "arguments": visible_arguments,
                     "message": f"Calling tool {call.name}",
                 }
                 if call.parse_error:
@@ -178,13 +179,14 @@ class Agent:
                     key = (call.name, json.dumps(call.arguments, sort_keys=True))
                     if key in seen:
                         logger.info(
-                            "Using cached result for %s(%s)", call.name, call.arguments
+                            "Using cached result for %s(%s)", call.name, visible_arguments
                         )
                         result = seen[key]
                         cached = True
                     else:
                         result = self.registry.execute(call.name, call.arguments)
-                        seen[key] = result
+                        if self.registry.caches_result(call.name):
+                            seen[key] = result
                         cached = False
 
                 if not cached and call.name == "report_gap" and self.logger:
@@ -200,7 +202,7 @@ class Agent:
                 evidence.append(
                     {
                         "tool": call.name,
-                        "arguments": call.arguments,
+                        "arguments": visible_arguments,
                         "result": result_dict,
                     }
                 )
@@ -209,7 +211,7 @@ class Agent:
                     "step": step,
                     "call_id": call.id,
                     "tool": call.name,
-                    "arguments": call.arguments,
+                    "arguments": visible_arguments,
                     "result": result_dict,
                 }
                 messages.append(

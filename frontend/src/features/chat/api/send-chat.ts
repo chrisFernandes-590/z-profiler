@@ -1,5 +1,5 @@
 import { ApiError } from "@/lib/api-error";
-import { apiJsonHeaders } from "@/lib/auth";
+import { apiHeaders } from "@/lib/auth";
 import { API_URL } from "@/lib/config";
 import {
   ChatRequestSchema,
@@ -15,7 +15,7 @@ export async function sendChat(
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
   const body = ChatRequestSchema.parse(req);
-  const headers = await apiJsonHeaders();
+  const headers = await apiHeaders("application/json");
 
   let res: Response;
   try {
@@ -54,7 +54,7 @@ export async function streamChat(
   { onEvent, signal }: StreamChatOptions,
 ): Promise<ChatResponse> {
   const body = ChatRequestSchema.parse(req);
-  const headers = await apiJsonHeaders();
+  const headers = await apiHeaders("application/json");
 
   let res: Response;
   try {

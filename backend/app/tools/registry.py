@@ -14,6 +14,19 @@ class ToolRegistry:
     def schemas(self) -> list[dict]:
         return [t.schema() for t in self._tools.values()]
 
+    def visible_arguments(self, name: str, arguments: dict) -> dict:
+        tool = self._tools.get(name)
+        if tool is None or not tool.sensitive_arguments:
+            return arguments
+        return {
+            key: "[redacted]" if key in tool.sensitive_arguments else value
+            for key, value in arguments.items()
+        }
+
+    def caches_result(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is None or tool.cache_result
+
     def execute(self, name: str, arguments: dict) -> ToolResult:
         tool = self._tools.get(name)
         if tool is None:

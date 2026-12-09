@@ -1,8 +1,8 @@
 # Z-Profiler
 
-A privacy-first, read-only personal data assistant with a single chat interface. Ask about your stocks, portfolio P&L, spending, or calculations in plain language. The agent decides at question time which tools to call, streams its progress, and grounds every number in tool output.
+A privacy-first personal data assistant with a single chat interface. Ask about stocks, portfolio P&L, spending, or attached files in plain language. The agent streams its progress, grounds numbers in tool output, and can create downloadable files.
 
-> **Status:** working FastAPI streaming backend + React UI (`frontend/`). Read-only by design; not financial advice.
+> **Status:** working FastAPI streaming backend and React UI (`frontend/`) with chat file attachments and agent-generated artifacts.
 
 ## Why this project
 
@@ -44,6 +44,10 @@ flowchart LR
   REG --> T3["calculate"]
   REG --> T4["report_gap"]
   AG --> LOG["FailureLogger (data/failures.jsonl)"]
+  API --> FILES["Artifact service"]
+  REG --> FILES
+  FILES --> PG["Neon Postgres file metadata and chat links"]
+  FILES --> S3["Private Neon Object Storage"]
 ```
 
 Three base classes keep the backend extensible:
@@ -87,7 +91,7 @@ Test cases live in `backend/tests/queries.json` (currently 5 queries covering am
 
 ## Privacy and safety
 
-- Read-only by default; no sending, deleting, or modifying external accounts.
+- Agent-generated files are saved inside the app. The agent has read-only access to external data sources.
 - Card-like and long numeric sequences (9–19 digits) are masked to `[CARD]` / `[NUMBER]` in `backend/data/failures.jsonl`.
 - On hosted providers (e.g., NVIDIA NIM), prompts leave your machine. For fully local use, set `LLM_PROVIDER=ollama` in `backend/.env`.
 - Secrets live in `backend/.env`, which is gitignored.
@@ -132,11 +136,24 @@ bun run lint
 FastAPI runs as a Python service. The Neon CLI reads [neon.ts](neon.ts) to manage Postgres, Auth, and the private `uploads` bucket.
 
 1. From the root, link the intended Neon project and branch, then run `neon deploy`. The CLI writes `.env.local` or updates the existing root `.env`. Keep that file out of Git.
-2. From `backend/`, install `requirements.txt` and run `python -m app.neon` to create the portfolio table using the direct Postgres connection. Start FastAPI with the command above.
+2. From `backend/`, install `requirements.txt` and run `python -m app.neon` to create the portfolio, file, and chat-artifact tables using the direct Postgres connection. Start FastAPI with the command above.
 3. Install the frontend dependencies with `bun install --frozen-lockfile` from `frontend/`. Run `npm run build` from the root or `bun run dev` from `frontend/`.
-4. Sign in, choose **Import portfolio JSON**, and select an array of holdings. For example, `[{"ticker":"TCS.NS","quantity":2,"buy_price":1234.5}]`. Chat reads the signed-in user's active import from the private bucket using the reference in Postgres.
+4. Sign in and choose **Import portfolio**. Select a Zerodha Kite holdings CSV with `Instrument`, `Qty.`, and `Avg. cost` columns, or a JSON array such as `[{"ticker":"TCS.NS","quantity":2,"buy_price":1234.5}]`. The file limit is 256 KiB and 500 holdings. Chat reads the signed-in user's active import from the private bucket using the reference in Postgres.
+
+For a Zerodha CSV without exchange suffixes, the importer maps stock symbols to NSE and numeric security codes to BSE. It preserves an existing `.NS` or `.BO` suffix.
 
 For a hosted frontend, register its exact origin in Neon Auth and set `APP_ORIGINS` on the backend to the allowed origins separated by spaces. Set `VITE_API_URL` at build time to the FastAPI URL. For separate deployment directories, pass each Neon variable to the Python process and pass `NEON_AUTH_BASE_URL` to the frontend build. Only the public Auth URL is included in the frontend bundle.
+
+### Chat files
+
+The chat attachment button accepts files of any format up to 10 MiB each. Send a message to link the selected files to the chat. The **Files** panel lists saved files for download across sessions. When asked, the agent can create downloadable text, Markdown, CSV, and JSON files up to 64 KiB.
+
+- Neon Object Storage keeps the original bytes in the private bucket. Postgres stores each file's owner, name, media type, byte count, checksum, object key, timestamp, and origin.
+- `z_profiler_chat_artifacts` links files to chat IDs. `POST /chat/stream` links the message's selected attachments and emits an artifact event when the agent saves a file. Chat messages are currently held by the frontend.
+- `POST /files` accepts one multipart field named `file`. `GET /files` lists files for the signed-in user and can filter by `chat_id`. `GET /files/{id}` returns metadata, and `GET /files/{id}/content` downloads the original bytes. Downloads check ownership and are served as attachments.
+- The agent can look up files in the current chat and inspect bounded previews of text, CSV, TSV, JSON, and XLSX. PDFs and other binary formats can be downloaded. Only requested previews of uploaded file content go to the configured model provider.
+
+To add retrieval-augmented generation later, use the file ID and checksum as the input for an asynchronous extraction and indexing job. Store chunks with their source page, sheet, row, or line when available. Scope retrieval by file owner and, for chat-scoped search, by the existing artifact links.
 
 ## Known limitations
 

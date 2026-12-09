@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { apiJsonHeaders, type AuthClient } from "@/lib/auth";
+import { apiHeaders, type AuthClient } from "@/lib/auth";
 import { API_URL } from "@/lib/config";
 import { HomePage } from "@/pages/home-page/HomePage";
 
@@ -10,7 +10,13 @@ export function SignedInHome({ client }: { client: AuthClient }) {
   const session = client.useSession();
 
   if (session.data?.user) {
-    return <HomePage key={session.data.user.id} account={<AccountActions client={client} />} />;
+    return (
+      <HomePage
+        key={session.data.user.id}
+        filesOwnerId={session.data.user.id}
+        account={<AccountActions client={client} />}
+      />
+    );
   }
 
   return (
@@ -93,22 +99,27 @@ function AccountActions({ client }: { client: AuthClient }) {
     event.currentTarget.value = "";
     if (!file) return;
     if (file.size > 256 * 1024) {
-      setMessage("Choose a portfolio JSON file up to 256 KiB.");
+      setMessage("Choose a portfolio file up to 256 KiB.");
       return;
     }
     setMessage("");
     setPending(true);
     try {
-      const body = await file.text();
-      const response = await fetch(`${API_URL}/portfolio`, {
-        method: "PUT",
-        headers: await apiJsonHeaders(),
+      const isCsv = file.name.toLowerCase().endsWith(".csv");
+      const body = isCsv ? new FormData() : await file.text();
+      if (body instanceof FormData) body.append("file", file);
+      const response = await fetch(`${API_URL}/portfolio${isCsv ? "/import" : ""}`, {
+        method: isCsv ? "POST" : "PUT",
+        headers: await apiHeaders(isCsv ? undefined : "application/json"),
         body,
       });
-      if (response.status === 422) {
-        setMessage("Use a JSON array of up to 500 holdings with ticker, quantity, and buy_price.");
-      } else if (response.status === 401) {
+      if (response.status === 401) {
         setMessage("Your session expired. Sign in and try again.");
+      } else if (isCsv && [413, 415, 422].includes(response.status)) {
+        const result = await response.json().catch(() => null);
+        setMessage(typeof result?.detail === "string" ? result.detail : "Check your Zerodha holdings CSV.");
+      } else if (response.status === 422) {
+        setMessage("Use a JSON array of up to 500 holdings with ticker, quantity, and buy_price.");
       } else {
         setMessage(response.ok ? "Portfolio imported." : "Could not import your portfolio. Try again.");
       }
@@ -134,10 +145,10 @@ function AccountActions({ client }: { client: AuthClient }) {
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 px-6 text-ink-secondary">
-      <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={importPortfolio} />
+      <input ref={fileInput} type="file" accept=".csv,.json,text/csv,application/json" hidden onChange={importPortfolio} />
       {message && <span role="status" className="text-xs">{message}</span>}
       <button className={buttonStyle} type="button" disabled={pending} onClick={() => fileInput.current?.click()}>
-        Import portfolio JSON
+        Import portfolio
       </button>
       <button className={buttonStyle} type="button" disabled={pending} onClick={signOut}>
         Sign out

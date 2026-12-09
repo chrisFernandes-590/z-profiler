@@ -1,6 +1,5 @@
 import logging
 import os
-from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
@@ -16,21 +15,25 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError
 
+from app.file_handling.artifacts import ArtifactService, apply_artifact_schema
+from app.file_handling.s3_compatible import S3ObjectStorage
+
 logger = logging.getLogger(__name__)
 PORTFOLIO_BUCKET = "uploads"
 PORTFOLIO_SOURCE = "Neon Object Storage"
 MAX_PORTFOLIO_BYTES = 256 * 1024
+MAX_PORTFOLIO_HOLDINGS = 500
 
 
 class Holding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ticker: str = Field(pattern=r"^[A-Za-z0-9^][A-Za-z0-9.^=_-]{0,31}$")
+    ticker: str = Field(pattern=r"^[A-Za-z0-9^][A-Za-z0-9.^=&_-]{0,31}$")
     quantity: float = Field(ge=0, le=1e15, allow_inf_nan=False)
     buy_price: float = Field(ge=0, le=1e15, allow_inf_nan=False)
 
 
-Portfolio = RootModel[Annotated[list[Holding], Field(max_length=500)]]
+Portfolio = RootModel[Annotated[list[Holding], Field(max_length=MAX_PORTFOLIO_HOLDINGS)]]
 
 
 class NeonServices:
@@ -39,7 +42,7 @@ class NeonServices:
         auth_url = urlsplit(env["NEON_AUTH_BASE_URL"])
         self.issuer = f"{auth_url.scheme}://{auth_url.netloc}"
         self.jwks = jwt.PyJWKClient(env["NEON_AUTH_JWKS_URL"], timeout=5)
-        self.storage = boto3.client(
+        s3 = boto3.client(
             "s3",
             endpoint_url=env["AWS_ENDPOINT_URL_S3"],
             region_name=env["AWS_REGION"],
@@ -55,6 +58,8 @@ class NeonServices:
                 retries={"total_max_attempts": 2},
             ),
         )
+        self.storage = S3ObjectStorage(s3, PORTFOLIO_BUCKET)
+        self.artifacts = ArtifactService(self._connect, self.storage)
 
     @classmethod
     def from_env(cls):
@@ -115,11 +120,7 @@ class NeonServices:
                 ).fetchone()
             if row is None:
                 return None
-            obj = self.storage.get_object(Bucket=PORTFOLIO_BUCKET, Key=row[0])
-            with closing(obj["Body"]) as body:
-                data = body.read(MAX_PORTFOLIO_BYTES + 1)
-            if len(data) > MAX_PORTFOLIO_BYTES:
-                raise ValueError("Portfolio object exceeds size limit")
+            data = self.storage.get_bytes(row[0], max_bytes=MAX_PORTFOLIO_BYTES)
             return Portfolio.model_validate_json(data)
         except (psycopg.Error, BotoCoreError, ClientError, ValidationError, ValueError) as exc:
             logger.warning("Portfolio read failed (%s)", type(exc).__name__)
@@ -130,9 +131,7 @@ class NeonServices:
         owner = sha256(user_id.encode()).hexdigest()
         key = f"portfolios/{owner}/{sha256(body).hexdigest()}.json"
         try:
-            self.storage.put_object(
-                Bucket=PORTFOLIO_BUCKET, Key=key, Body=body, ContentType="application/json"
-            )
+            self.storage.put_bytes(key, body, content_type="application/json")
             # Publish the new version only after the object write succeeds.
             with self._connect() as conn:
                 conn.execute(
@@ -161,6 +160,7 @@ if __name__ == "__main__":
                     object_key text NOT NULL
                 )
             """)
+            apply_artifact_schema(conn)
     except psycopg.Error as exc:
-        raise SystemExit(f"Portfolio schema migration failed ({type(exc).__name__}).") from None
-    print("Postgres portfolio schema is ready.")
+        raise SystemExit(f"Postgres schema migration failed ({type(exc).__name__}).") from None
+    print("Postgres portfolio and artifact schemas are ready.")

@@ -1,5 +1,7 @@
 export { AgentSteps } from "./components/AgentSteps";
+export { ArtifactList } from "./components/ArtifactList";
 export { ChatComposer } from "./components/ChatComposer";
+export { FilesPanel } from "./components/FilesPanel";
 export { MessageList } from "./components/MessageList";
 export {
   useChat,

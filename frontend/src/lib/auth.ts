@@ -10,8 +10,9 @@ export const authClient = authUrl
 
 export type AuthClient = NonNullable<typeof authClient>;
 
-export async function apiJsonHeaders(): Promise<Headers> {
-  const headers = new Headers({ "Content-Type": "application/json" });
+export async function apiHeaders(contentType?: string): Promise<Headers> {
+  const headers = new Headers();
+  if (contentType) headers.set("Content-Type", contentType);
   if (authClient) {
     // A cached session can still hold an opaque token just after sign-in.
     const { data, error } = await authClient.getSession({

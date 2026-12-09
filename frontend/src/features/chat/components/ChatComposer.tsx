@@ -1,9 +1,12 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowUp, Loader2 } from "lucide-react";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, Loader2, Paperclip } from "lucide-react";
 
 interface ChatComposerProps {
   onSubmit: (question: string) => void;
   isPending: boolean;
+  isUploading?: boolean;
+  onAttach?: (files: File[]) => void;
+  children?: ReactNode;
   placeholder?: string;
   autoFocus?: boolean;
 }
@@ -11,14 +14,18 @@ interface ChatComposerProps {
 export function ChatComposer({
   onSubmit,
   isPending,
+  isUploading = false,
+  onAttach,
+  children,
   placeholder = "Ask anything about your portfolio or stocks...",
   autoFocus = false,
 }: ChatComposerProps) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const trimmed = value.trim();
-  const canSubmit = Boolean(trimmed) && !isPending;
+  const canSubmit = Boolean(trimmed) && !isPending && !isUploading;
 
   const resizeTextarea = (el: HTMLTextAreaElement) => {
     el.style.height = "auto";
@@ -49,6 +56,7 @@ export function ChatComposer({
       onClick={() => textareaRef.current?.focus()}
       className="cursor-text rounded-composer border border-edge bg-surface px-5 pt-4 pb-3.5 shadow-composer transition-all focus-within:border-edge-focus focus-within:shadow-composer-focus"
     >
+      {children}
       <textarea
         ref={textareaRef}
         rows={1}
@@ -66,6 +74,34 @@ export function ChatComposer({
       />
 
       <div className="flex items-center justify-end pt-2">
+        {onAttach && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              hidden
+              multiple
+              onChange={(event) => {
+                const input = event.currentTarget;
+                onAttach(Array.from(input.files ?? []));
+                input.value = "";
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Attach files"
+              title="Attach files"
+              disabled={isPending || isUploading}
+              onClick={(event) => {
+                event.stopPropagation();
+                fileInputRef.current?.click();
+              }}
+              className="mr-auto flex h-submit w-submit cursor-pointer items-center justify-center rounded-full text-ink-secondary hover:bg-surface-subtle hover:text-ink disabled:cursor-default disabled:opacity-50"
+            >
+              <Paperclip className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </>
+        )}
         <button
           type="submit"
           disabled={!canSubmit}

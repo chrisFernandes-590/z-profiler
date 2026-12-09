@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import { AlertCircle } from "lucide-react";
 import type { ChatMessage } from "../hooks/useChat";
 import { AgentSteps } from "./AgentSteps";
+import { ArtifactList } from "./ArtifactList";
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -16,8 +17,9 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
         if (message.role === "user") {
           return (
             <div key={message.id} className="flex justify-end">
-              <div className="max-w-user-bubble rounded-bubble bg-surface-subtle px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-ink">
-                {message.content}
+              <div className="min-w-0 max-w-user-bubble space-y-2 rounded-bubble bg-surface-subtle px-4 py-2.5 text-sm leading-relaxed text-ink">
+                <p className="whitespace-pre-wrap">{message.content}</p>
+                {message.files?.length ? <ArtifactList files={message.files} /> : null}
               </div>
             </div>
           );
@@ -50,6 +52,8 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
                 </Markdown>
               </div>
             )}
+
+            {message.files?.length ? <ArtifactList files={message.files} /> : null}
           </div>
         );
       })}

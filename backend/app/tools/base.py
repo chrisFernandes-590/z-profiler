@@ -39,6 +39,8 @@ class Tool(ABC):
     description: str
     parameters: ClassVar[dict]  # JSON Schema for the arguments
     requires_confirmation: bool = False  # True for anything that writes or sends
+    sensitive_arguments: ClassVar[frozenset[str]] = frozenset()
+    cache_result: ClassVar[bool] = True
 
     @abstractmethod
     def run(self, **kwargs) -> ToolResult: ...
