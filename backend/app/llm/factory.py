@@ -9,7 +9,9 @@ from .providers import NvidiaNimProvider, OllamaProvider
 # To add a provider: write a class, then add one line here.
 BUILDERS = {
     "nvidia": lambda: NvidiaNimProvider(
-        api_key=os.environ["LLM_API_KEY"], model=os.environ["LLM_MODEL"]
+        api_key=os.environ["LLM_API_KEY"],
+        model=os.environ["LLM_MODEL"],
+        requests_per_minute=int(os.getenv("NVIDIA_REQUESTS_PER_MINUTE", "0")) or None,
     ),
     "ollama": lambda: OllamaProvider(model=os.environ["LLM_MODEL"]),
     "openai_compatible": lambda: OpenAICompatibleProvider(

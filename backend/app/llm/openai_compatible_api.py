@@ -18,6 +18,8 @@ from openai import (
     RateLimitError,
 )
 
+from app.rate_limiter.algorithms.token_bucket import TokenBucket
+
 from .base import LLMProvider, LLMProviderError, LLMResponse, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ class OpenAICompatibleProvider(LLMProvider):
         timeout: float = 45.0,
         max_tokens: int | None = 4096,
         stream: bool = True,
+        rate_limiter: TokenBucket | None = None,
     ):
         if max_retries < 0:
             raise ValueError("max_retries must be >= 0")
@@ -57,6 +60,7 @@ class OpenAICompatibleProvider(LLMProvider):
         self.timeout = timeout
         self.max_tokens = max_tokens
         self.stream = stream
+        self._rate_limiter = rate_limiter
 
     def chat(self, messages, tools=None, *, tool_choice=None) -> LLMResponse:
         response = next(
@@ -87,6 +91,8 @@ class OpenAICompatibleProvider(LLMProvider):
 
         sent_text = False
         for attempt in range(self.max_retries + 1):
+            if self._rate_limiter is not None:
+                self._rate_limiter.acquire()
             try:
                 if self.stream:
                     for part in self._chat_stream(kwargs, emit_deltas=emit_deltas):
