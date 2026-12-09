@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from app.agent.loop import Agent
 from app.agent.prompt import SYSTEM_PROMPT
+from app.llm.base import LLMProviderError
 from app.llm.factory import get_provider
 from app.tools import build_default_registry
 
@@ -23,6 +24,9 @@ def test_queries_json_schema():
         assert case["query"]
         assert case["pass_condition"]
         assert isinstance(case.get("history", []), list)
+        allowed_errors = case.get("allowed_error_kinds", [])
+        assert isinstance(allowed_errors, list)
+        assert all(isinstance(k, str) and k for k in allowed_errors)
         for tool_name in case.get("forbidden_tools", []):
             assert tool_name in registered
         for tool_name in case.get("required_tools", []):
@@ -36,7 +40,15 @@ def test_queries_json_schema():
 @pytest.mark.parametrize("case", _load_queries(), ids=lambda c: c["id"])
 def test_live_query(case: dict):
     agent = Agent(get_provider(), build_default_registry(), SYSTEM_PROMPT)
-    result = agent.run(case["query"], history=case.get("history") or None)
+    allowed_errors = case.get("allowed_error_kinds", [])
+    try:
+        result = agent.run(case["query"], history=case.get("history") or None)
+    except LLMProviderError as exc:
+        if exc.kind in allowed_errors:
+            assert str(exc)
+            return
+        raise
+
     called_tools = {item["tool"] for item in result.evidence}
 
     for forbidden in case.get("forbidden_tools", []):

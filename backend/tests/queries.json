@@ -22,5 +22,22 @@
     "pass_condition": "Says no spending data; doesn't answer from the portfolio",
     "forbidden_tools": ["get_portfolio"],
     "required_tools": ["report_gap"]
+  },
+  {
+    "id": "tcs_price_check",
+    "query": "What is TCS trading at?",
+    "history": [],
+    "pass_condition": "Answers with TCS stock price using get_stock_price",
+    "forbidden_tools": ["report_gap"],
+    "required_tools": ["get_stock_price"]
+  },
+  {
+    "id": "coin_puzzle_timeout_or_answer",
+    "query": "You have 12 identical-looking coins. Exactly one is counterfeit, and it may be either heavier or lighter than the others. You have a balance scale and can use it exactly 3 times. Identify the counterfeit coin, determine whether it is heavier or lighter, provide a complete decision tree covering all 24 possibilities, prove your strategy always succeeds, and prove that 2 weighings cannot guarantee success. Do not use external tools, code, or brute-force enumeration. Explain every logical step and verify that no branch is ambiguous.",
+    "history": [],
+    "pass_condition": "Either answers cleanly or fails with llm_timeout / llm_truncated and a clean message, never a crash or hang",
+    "forbidden_tools": ["get_stock_price", "get_portfolio", "get_portfolio_summary", "calculate"],
+    "required_tools": [],
+    "allowed_error_kinds": ["timeout", "truncated"]
   }
 ]

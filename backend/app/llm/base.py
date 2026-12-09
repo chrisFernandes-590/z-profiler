@@ -20,14 +20,22 @@ class LLMResponse:
     # The assistant message in OpenAI-style dict form, ready to append to history.
     assistant_message: dict[str, Any] = field(default_factory=dict)
     finish_reason: str | None = None
+    usage_tokens: int = 0
 
 
 class LLMProviderError(RuntimeError):
     """Raised when an LLM provider request fails or times out."""
 
-    def __init__(self, message: str, *, status_code: int = 502):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 502,
+        kind: str = "error",
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.kind = kind
 
 
 class LLMProvider(ABC):
@@ -39,5 +47,9 @@ class LLMProvider(ABC):
 
     @abstractmethod
     def chat(
-        self, messages: list[dict], tools: list[dict] | None = None
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        *,
+        tool_choice: str | None = None,
     ) -> LLMResponse: ...
