@@ -127,11 +127,22 @@ bun run build
 bun run lint
 ```
 
+### Neon
+
+FastAPI runs as a Python service. The Neon CLI reads [neon.ts](neon.ts) to manage Postgres, Auth, and the private `uploads` bucket.
+
+1. From the root, link the intended Neon project and branch, then run `neon deploy`. The CLI writes `.env.local` or updates the existing root `.env`. Keep that file out of Git.
+2. From `backend/`, install `requirements.txt` and run `python -m app.neon` to create the portfolio table using the direct Postgres connection. Start FastAPI with the command above.
+3. Install the frontend dependencies with `bun install --frozen-lockfile` from `frontend/`. Run `npm run build` from the root or `bun run dev` from `frontend/`.
+4. Sign in, choose **Import portfolio JSON**, and select an array of holdings. For example, `[{"ticker":"TCS.NS","quantity":2,"buy_price":1234.5}]`. Chat reads the signed-in user's active import from the private bucket using the reference in Postgres.
+
+For a hosted frontend, register its exact origin in Neon Auth and set `APP_ORIGINS` on the backend to the allowed origins separated by spaces. Set `VITE_API_URL` at build time to the FastAPI URL. For separate deployment directories, pass each Neon variable to the Python process and pass `NEON_AUTH_BASE_URL` to the frontend build. Only the public Auth URL is included in the frontend bundle.
+
 ## Known limitations
 
 - Free hosted models can vary in latency or hit rate limits; thinking models spend completion tokens on `reasoning_content` before emitting final text.
 - Pure heavy reasoning prompts without tools can still hit the `45s` / `4096`-token ceiling and return a clean `llm_timeout` or `llm_truncated` error.
-- Portfolio holdings currently come from a sample local file (`backend/data/portfolio.json`); no real email or bank statement integration is connected yet.
+- Local development without Neon reads `backend/data/portfolio.json`. With Neon, users import their own portfolios. Each changed import stores a private version and updates the active reference.
 
 ## Roadmap
 

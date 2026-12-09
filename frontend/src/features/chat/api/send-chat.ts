@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/api-error";
+import { apiJsonHeaders } from "@/lib/auth";
 import { API_URL } from "@/lib/config";
 import {
   ChatRequestSchema,
@@ -14,12 +15,13 @@ export async function sendChat(
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
   const body = ChatRequestSchema.parse(req);
+  const headers = await apiJsonHeaders();
 
   let res: Response;
   try {
     res = await fetch(`${API_URL}/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body),
       signal: signal ?? AbortSignal.timeout(120_000),
     });
@@ -30,6 +32,7 @@ export async function sendChat(
     throw new ApiError("Cannot reach the backend. Is it running on port 8000?");
   }
 
+  if (res.status === 401) throw new ApiError("Your session expired. Sign in and try again.");
   if (!res.ok) throw new ApiError(`Server error ${res.status}`);
 
   const parsed = ChatResponseSchema.safeParse(await res.json());
@@ -51,12 +54,13 @@ export async function streamChat(
   { onEvent, signal }: StreamChatOptions,
 ): Promise<ChatResponse> {
   const body = ChatRequestSchema.parse(req);
+  const headers = await apiJsonHeaders();
 
   let res: Response;
   try {
     res = await fetch(`${API_URL}/chat/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body),
       signal: signal ?? AbortSignal.timeout(120_000),
     });
@@ -70,6 +74,7 @@ export async function streamChat(
     throw new ApiError("Cannot reach the backend. Is it running on port 8000?");
   }
 
+  if (res.status === 401) throw new ApiError("Your session expired. Sign in and try again.");
   if (!res.ok) throw new ApiError(`Server error ${res.status}`);
   if (!res.body) throw new ApiError("Backend did not return a response stream");
 

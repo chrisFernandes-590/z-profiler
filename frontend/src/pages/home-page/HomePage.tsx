@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bug, RotateCcw } from "lucide-react";
 import { ChatComposer, MessageList, useChat } from "@/features/chat";
 
-export function HomePage() {
+export function HomePage({ account }: { account?: ReactNode }) {
   const { messages, submit, reset, isPending } = useChat();
   const [debugMode, setDebugMode] = useState(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +58,8 @@ export function HomePage() {
           )}
         </div>
       </header>
+
+      {account}
 
       {!hasMessages ? (
         <main className="flex flex-1 flex-col items-center justify-center px-4 pb-16">

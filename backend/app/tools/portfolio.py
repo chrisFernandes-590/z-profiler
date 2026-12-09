@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
@@ -23,24 +24,30 @@ class GetPortfolio(Tool):
     )
     parameters: ClassVar[dict] = {"type": "object", "properties": {}}
 
+    def __init__(
+        self,
+        load_holdings: Callable[[], list[dict] | None] | None = None,
+        source: str = "data/portfolio.json",
+    ):
+        self.load_holdings = load_holdings or _load_holdings
+        self.source = source
+
     def run(self) -> ToolResult:  # pyright: ignore[reportIncompatibleMethodOverride]
-        holdings = _load_holdings()
+        holdings = self.load_holdings()
         if holdings is None:
             return ToolResult.fail("No portfolio file found", "missing_data_source")
-        return ToolResult.success(holdings, source="data/portfolio.json")
+        return ToolResult.success(holdings, source=self.source)
 
 
-class GetPortfolioSummary(Tool):
+class GetPortfolioSummary(GetPortfolio):
     name = "get_portfolio_summary"
     description = (
         "Read the user's stock portfolio, fetch live prices for every holding, "
         "and compute invested amount, current value, and profit/loss (P&L) per holding "
         "and in total. Use this for questions about portfolio value, profit, loss, or returns."
     )
-    parameters: ClassVar[dict] = {"type": "object", "properties": {}}
-
     def run(self) -> ToolResult:  # pyright: ignore[reportIncompatibleMethodOverride]
-        holdings = _load_holdings()
+        holdings = self.load_holdings()
         if holdings is None:
             return ToolResult.fail("No portfolio file found", "missing_data_source")
         if not holdings:
@@ -52,7 +59,7 @@ class GetPortfolioSummary(Tool):
                     "total_pnl": 0.0,
                     "total_pnl_pct": 0.0,
                 },
-                source="data/portfolio.json",
+                source=self.source,
             )
 
         tickers = [h["ticker"] for h in holdings]
@@ -128,4 +135,4 @@ class GetPortfolioSummary(Tool):
             payload["partial"] = True
             payload["errors"] = errors
 
-        return ToolResult.success(payload, source="data/portfolio.json + yfinance")
+        return ToolResult.success(payload, source=f"{self.source} + yfinance")

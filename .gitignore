@@ -74,6 +74,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!/frontend/src/lib/
 lib64/
 parts/
 sdist/
@@ -115,3 +116,4 @@ docs/_build/
 .ropeproject
 .DS_Store
 Thumbs.db
+.neon
