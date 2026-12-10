@@ -1,6 +1,8 @@
 from contextlib import closing
 from typing import TypedDict
 
+from botocore.exceptions import ClientError
+
 
 class PresignedPost(TypedDict):
     url: str
@@ -24,6 +26,13 @@ class S3ObjectStorage:
         if len(data) > max_bytes:
             raise ValueError("Stored object exceeds size limit")
         return data
+
+    def delete_bytes(self, key: str) -> None:
+        try:
+            self.s3.delete_object(Bucket=self.bucket_name, Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "NoSuchKey":
+                raise
 
     def presign_upload(
         self,

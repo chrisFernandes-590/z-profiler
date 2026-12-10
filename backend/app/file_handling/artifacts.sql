@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS public.z_profiler_files (
 CREATE INDEX IF NOT EXISTS z_profiler_files_owner_created_idx
     ON public.z_profiler_files (owner_id, created_at DESC, id DESC);
 
+CREATE INDEX IF NOT EXISTS z_profiler_files_upload_checksum_idx
+    ON public.z_profiler_files (owner_id, checksum_sha256, created_at, id)
+    WHERE origin = 'upload';
+
 CREATE TABLE IF NOT EXISTS public.z_profiler_chat_artifacts (
     owner_id text NOT NULL,
     chat_id uuid NOT NULL,
@@ -26,3 +30,11 @@ CREATE TABLE IF NOT EXISTS public.z_profiler_chat_artifacts (
 
 CREATE INDEX IF NOT EXISTS z_profiler_chat_artifacts_created_idx
     ON public.z_profiler_chat_artifacts (owner_id, chat_id, created_at DESC, file_id DESC);
+
+CREATE TABLE IF NOT EXISTS public.z_profiler_file_deletions (
+    owner_id text NOT NULL,
+    file_id uuid NOT NULL,
+    object_key text NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (owner_id, file_id)
+);

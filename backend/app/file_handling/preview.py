@@ -107,6 +107,13 @@ def _json_page(text: str, offset: int, prefix_limited: bool) -> dict:
     }
 
 
+def is_image_attachment(filename: str, content_type: str) -> bool:
+    suffix = filename.rpartition(".")[2].lower()
+    return content_type.lower().startswith("image/") or suffix in {
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg", "heic", "heif", "avif",
+    }
+
+
 def preview_file(
     filename: str, content_type: str, data: bytes, *, offset: int, sheet: str | None = None
 ) -> dict:
@@ -119,6 +126,8 @@ def preview_file(
         return {"format": "xlsx", "untrusted": True, **preview_xlsx(data, offset, sheet)}
     if data.startswith(b"%PDF-") or media_type == "application/pdf":
         return {"format": "pdf", "note": "Download this PDF to read its contents."}
+    if is_image_attachment(filename, media_type):
+        return {"format": "image", "note": "This text preview does not include image pixels."}
     prefix_limited = len(data) > MAX_PREVIEW_BYTES
     encoding = (
         "utf-16"

@@ -10,6 +10,7 @@ export const ArtifactSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
   origin: z.enum(["upload", "agent"]),
   created_at: z.string(),
+  index_status: z.enum(["indexing", "ready", "partial", "unavailable"]).nullish(),
 });
 
 export type Artifact = z.infer<typeof ArtifactSchema>;

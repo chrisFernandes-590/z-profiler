@@ -10,6 +10,14 @@ import {
   type ChatStreamEvent,
 } from "../schemas/chat-schema";
 
+async function requireChatSuccess(response: Response): Promise<void> {
+  if (response.status === 401) throw new ApiError("Your session expired. Sign in and try again.");
+  if (response.ok) return;
+
+  const error = await response.json().catch(() => null);
+  throw new ApiError(typeof error?.detail === "string" ? error.detail : `Server error ${response.status}`);
+}
+
 export async function sendChat(
   req: ChatRequest,
   signal?: AbortSignal,
@@ -32,8 +40,7 @@ export async function sendChat(
     throw new ApiError("Cannot reach the backend. Is it running on port 8000?");
   }
 
-  if (res.status === 401) throw new ApiError("Your session expired. Sign in and try again.");
-  if (!res.ok) throw new ApiError(`Server error ${res.status}`);
+  await requireChatSuccess(res);
 
   const parsed = ChatResponseSchema.safeParse(await res.json());
 
@@ -74,8 +81,7 @@ export async function streamChat(
     throw new ApiError("Cannot reach the backend. Is it running on port 8000?");
   }
 
-  if (res.status === 401) throw new ApiError("Your session expired. Sign in and try again.");
-  if (!res.ok) throw new ApiError(`Server error ${res.status}`);
+  await requireChatSuccess(res);
   if (!res.body) throw new ApiError("Backend did not return a response stream");
 
   const reader = res.body.getReader();
@@ -110,6 +116,7 @@ export async function streamChat(
         answer: event.answer,
         evidence: event.evidence,
         steps: event.steps,
+        citations: event.citations,
       };
     }
   };

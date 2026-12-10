@@ -149,11 +149,50 @@ For a hosted frontend, register its exact origin in Neon Auth and set `APP_ORIGI
 The chat attachment button accepts files of any format up to 10 MiB each. Send a message to link the selected files to the chat. The **Files** panel lists saved files for download across sessions. When asked, the agent can create downloadable text, Markdown, CSV, and JSON files up to 64 KiB.
 
 - Neon Object Storage keeps the original bytes in the private bucket. Postgres stores each file's owner, name, media type, byte count, checksum, object key, timestamp, and origin.
+- Uploads with the same SHA-256 checksum within an account reuse a saved file and its index, including its saved filename. Sending the attachment links that file to the current chat. Existing copies keep their original chat links.
+- Use **Attach** in the Files panel to add a saved file to your next message without uploading it again.
 - `z_profiler_chat_artifacts` links files to chat IDs. `POST /chat/stream` links the message's selected attachments and emits an artifact event when the agent saves a file. Chat messages are currently held by the frontend.
 - `POST /files` accepts one multipart field named `file`. `GET /files` lists files for the signed-in user and can filter by `chat_id`. `GET /files/{id}` returns metadata, and `GET /files/{id}/content` downloads the original bytes. Downloads check ownership and are served as attachments.
-- The agent can look up files in the current chat and inspect bounded previews of text, CSV, TSV, JSON, and XLSX. PDFs and other binary formats can be downloaded. Only requested previews of uploaded file content go to the configured model provider.
+- Use **Delete** in the Files panel to remove a saved file from every chat it was attached to. `DELETE /files/{id}` removes its search passages and embeddings and deletes the original from object storage. The backend retries storage cleanup if a temporary error interrupts it.
+- The agent can look up files in the current chat and inspect bounded previews of text, CSV, TSV, JSON, and XLSX. PDFs and other binary formats can be downloaded through the Files panel.
 
-To add retrieval-augmented generation later, use the file ID and checksum as the input for an asynchronous extraction and indexing job. Store chunks with their source page, sheet, row, or line when available. Scope retrieval by file owner and, for chat-scoped search, by the existing artifact links.
+### Document Q&A
+
+With document search enabled, attach a PDF, DOCX, UTF-8 TXT, or Markdown file to a chat. The file shows **Indexing** while the backend prepares it. Ask a question once it shows **Ready** or **Partially indexed**. Click a citation in the answer to read the excerpt and download the original. An existing upload is queued when first used in a chat.
+
+```mermaid
+flowchart LR
+  UI["React chat"] -->|"Upload and status"| API["FastAPI"]
+  API -->|"Save original"| FILES["Private Neon Object Storage"]
+  API -->|"Queue indexing"| DB["Neon Postgres and pgvector"]
+  DB -->|"Claim job"| WORKER["Indexing worker"]
+  FILES -->|"Read document"| WORKER
+  WORKER -->|"Extract text or run OCR"| MODEL["MiniLM embeddings"]
+  MODEL -->|"Write passages and source locations"| DB
+  UI -->|"Ask a question"| CHAT["Existing chat agent"]
+  CHAT -->|"Search this user's chat files"| SEARCH["Document search tool"]
+  SEARCH -->|"Embed the question"| MODEL
+  SEARCH <-->|"Meaning and keyword search"| DB
+  SEARCH -->|"Return matching passages"| CHAT
+  CHAT <-->|"Generate answer using selected excerpts"| LLM["Configured chat model"]
+  CHAT -->|"Return answer and citations"| UI
+```
+
+The worker uses English OCR for up to 10 scanned pages or inline images per file. PDF citations use page numbers, Word citations use paragraph or table references, and text citations use line ranges. Files with some unreadable pages can still be partially indexed. Spreadsheets continue to use the existing file preview tools. OCR and embeddings run on the backend, and the configured chat model receives the excerpts selected for the answer.
+
+Set `VISION_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b` to enable image questions through NVIDIA's free prototype endpoint. The backend sends the selected PNG, JPEG, or WebP images and the question to NVIDIA for that turn. Attach up to four images per message. If the text model uses a different provider, set a separate NVIDIA key in `VISION_API_KEY`.
+
+#### Enable document search locally
+
+1. Use a Neon development branch. From `backend/`, install `requirements.txt` and ensure Tesseract with English language data is on `PATH`, or set `RAG_TESSERACT_EXECUTABLE` to its executable path.
+2. From `backend/`, run `python -m app.rag.setup_model` to download the pinned MiniLM files. Set `RAG_MODEL_DIR` to use a different model directory.
+3. Set `RAG_ENABLED=1` in the environment for both `python -m app.neon` and the FastAPI process. Run the schema command with `DATABASE_URL_UNPOOLED` before starting the app. The application uses the existing pooled `DATABASE_URL`.
+
+#### Free hosted demo
+
+The [Render Blueprint](render.yaml) defines a static React site and a free Docker service for FastAPI. The image includes English OCR and the embedding model. Run the schema command against the intended Neon development branch before connecting Render to it. In Render, supply the API service's Neon and Groq credentials and use the static site's HTTPS origin as `APP_ORIGINS`. For the static site, set `NEON_AUTH_BASE_URL` and set `VITE_API_URL` to the API service's HTTPS URL. Add the site's origin to Neon Auth trusted domains.
+
+Free plans have usage limits and the API sleeps when idle. Indexing resumes after the API wakes. Smoke test a scanned PDF on the free instance to check indexing time and memory while using chat. Keep Render, Neon, and Groq on their free plans. Without a Render payment method, the service suspends at its limits instead of charging for overages.
 
 ## Known limitations
 

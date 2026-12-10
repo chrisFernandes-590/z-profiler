@@ -41,7 +41,37 @@ export async function uploadArtifact(file: File, signal: AbortSignal): Promise<A
   return fileMetadata.data;
 }
 
-export async function downloadArtifact(file: Artifact): Promise<void> {
+export async function getArtifact(id: string, signal: AbortSignal): Promise<Artifact> {
+  const response = await fetch(`${API_URL}/files/${id}`, {
+    headers: await apiHeaders(),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+  });
+  await requireSuccess(response, "Could not refresh this file’s indexing status.");
+  const file = ArtifactSchema.safeParse(await response.json());
+  if (!file.success) throw new ApiError("The server returned invalid file metadata.");
+  return file.data;
+}
+
+export async function getArtifactThumbnail(id: string, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${API_URL}/files/${id}/thumbnail`, {
+    headers: await apiHeaders(),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+  });
+  await requireSuccess(response, "Preview unavailable.");
+  return response.blob();
+}
+
+export async function deleteArtifact(id: string): Promise<boolean> {
+  const response = await fetch(`${API_URL}/files/${id}`, {
+    method: "DELETE",
+    headers: await apiHeaders(),
+    signal: AbortSignal.timeout(120_000),
+  });
+  await requireSuccess(response, "Could not delete this file.");
+  return response.status === 202;
+}
+
+export async function downloadArtifact(file: Pick<Artifact, "id" | "filename">): Promise<void> {
   const response = await fetch(`${API_URL}/files/${file.id}/content`, {
     headers: await apiHeaders(),
     signal: AbortSignal.timeout(120_000),

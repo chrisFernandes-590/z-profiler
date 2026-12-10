@@ -2,32 +2,33 @@
 
 :root {
   /* Surfaces */
-  --bg-canvas: #f7f7f5;
-  --bg-surface: #ffffff;
-  --bg-surface-subtle: #f1f0ec;
-  --bg-surface-hover: #eae8e2;
-  --bg-step-card: #fafaf8;
-  --bg-code: #f2f1ed;
+  --bg-canvas: #faf8f2;
+  --bg-rail: #f0ede3;
+  --bg-surface: #fffdf8;
+  --bg-surface-subtle: #efede4;
+  --bg-surface-hover: #e5e4d8;
+  --bg-step-card: #f6f4ec;
+  --bg-code: #f1ede2;
 
   /* Actions */
-  --bg-action: #141413;
-  --bg-action-hover: #2d2d2a;
-  --bg-action-disabled: #e0dfda;
+  --bg-action: #2c584d;
+  --bg-action-hover: #21463d;
+  --bg-action-disabled: #e9e8de;
 
   /* Text */
-  --text-primary: #141413;
-  --text-secondary: #5c5b57;
-  --text-muted: #8c8b85;
+  --text-primary: #262b25;
+  --text-secondary: #535d53;
+  --text-muted: #6c7469;
   --text-on-action: #ffffff;
   --text-on-disabled: #a5a49e;
 
   /* Borders */
-  --border-subtle: #e5e5e0;
-  --border-focus: #c8c7c0;
+  --border-subtle: #dedbce;
+  --border-focus: #729287;
 
   /* Semantic Status */
-  --status-accent: #c96442;
-  --status-accent-bg: #fdf3ef;
+  --status-accent: #32695c;
+  --status-accent-bg: #e6efe8;
   --status-success: #1f7a4c;
   --status-success-bg: #ecf7f1;
   --status-danger: #b83b2d;
@@ -59,11 +60,13 @@
 
   /* Typography */
   --font-family-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-family-display: Georgia, Cambria, "Times New Roman", serif;
   --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @theme inline {
   --color-canvas: var(--bg-canvas);
+  --color-rail: var(--bg-rail);
   --color-surface: var(--bg-surface);
   --color-surface-subtle: var(--bg-surface-subtle);
   --color-surface-hover: var(--bg-surface-hover);
@@ -112,6 +115,7 @@
   --spacing-toggle-shift: var(--size-toggle-shift);
 
   --font-sans: var(--font-family-sans);
+  --font-display: var(--font-family-display);
   --font-mono: var(--font-family-mono);
 }
 
@@ -128,6 +132,34 @@
   }
 }
 
+.workspace-action {
+  @apply inline-flex min-h-9 cursor-pointer items-center gap-2.5 rounded-badge px-2 text-sm font-medium transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-edge-focus lg:w-full lg:px-3;
+}
+
+.attachment-preview {
+  @apply relative grid size-32 place-items-center overflow-hidden rounded-panel border border-edge bg-surface-subtle;
+}
+
+.attachment-shimmer {
+  background: linear-gradient(110deg, var(--bg-surface-subtle) 30%, var(--bg-surface) 49%, var(--bg-surface-subtle) 68%);
+  background-size: 240% 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .attachment-shimmer { animation: attachment-sweep 1.45s ease-in-out infinite; }
+  .attachment-appear { animation: attachment-fade 230ms ease-out both; }
+}
+
+@keyframes attachment-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@keyframes attachment-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* Markdown prose rules using CSS variables */
 .chat-prose {
   color: var(--text-primary);
@@ -139,8 +171,20 @@
   margin-top: 0.75rem;
 }
 
-.chat-prose p {
-  margin: 0;
+.chat-prose h1,
+.chat-prose h2,
+.chat-prose h3 {
+  font-family: var(--font-family-display);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.chat-prose h1 { font-size: 1.6rem; }
+.chat-prose h2 { font-size: 1.35rem; }
+.chat-prose h3 { font-size: 1.15rem; }
+
+.chat-prose {
+  overflow-wrap: anywhere;
 }
 
 .chat-prose ul,

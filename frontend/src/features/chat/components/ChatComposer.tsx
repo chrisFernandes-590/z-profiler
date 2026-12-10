@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Loader2, Paperclip } from "lucide-react";
 
 interface ChatComposerProps {
@@ -9,6 +9,7 @@ interface ChatComposerProps {
   children?: ReactNode;
   placeholder?: string;
   autoFocus?: boolean;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
 export function ChatComposer({
@@ -19,9 +20,11 @@ export function ChatComposer({
   children,
   placeholder = "Ask anything about your portfolio or stocks...",
   autoFocus = false,
+  inputRef,
 }: ChatComposerProps) {
   const [value, setValue] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const localInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = inputRef ?? localInputRef;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const trimmed = value.trim();
@@ -54,7 +57,7 @@ export function ChatComposer({
     <form
       onSubmit={handleSubmit}
       onClick={() => textareaRef.current?.focus()}
-      className="cursor-text rounded-composer border border-edge bg-surface px-5 pt-4 pb-3.5 shadow-composer transition-all focus-within:border-edge-focus focus-within:shadow-composer-focus"
+      className="cursor-text rounded-composer border border-edge bg-surface px-4 pt-4 pb-3 shadow-composer transition-all focus-within:border-edge-focus focus-within:shadow-composer-focus sm:px-5"
     >
       {children}
       <textarea
@@ -75,7 +78,7 @@ export function ChatComposer({
 
       <div className="flex items-center justify-end pt-2">
         {onAttach && (
-          <>
+          <div className="mr-auto flex min-w-0 items-center gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -96,18 +99,20 @@ export function ChatComposer({
                 event.stopPropagation();
                 fileInputRef.current?.click();
               }}
-              className="mr-auto flex h-submit w-submit cursor-pointer items-center justify-center rounded-full text-ink-secondary hover:bg-surface-subtle hover:text-ink disabled:cursor-default disabled:opacity-50"
+              className="flex h-submit shrink-0 cursor-pointer items-center gap-1.5 rounded-badge border border-edge px-2.5 text-xs font-medium text-ink-secondary hover:bg-surface-subtle hover:text-ink disabled:cursor-default disabled:opacity-50"
             >
               <Paperclip className="h-4 w-4" aria-hidden="true" />
+              Attach
             </button>
-          </>
+            <span className="hidden text-xs text-ink-muted sm:inline">or drop files into chat</span>
+          </div>
         )}
         <button
           type="submit"
           disabled={!canSubmit}
           aria-label="Send message"
           onClick={(e) => e.stopPropagation()}
-          className={`flex h-submit w-submit items-center justify-center rounded-full transition-colors ${
+          className={`flex h-submit w-submit items-center justify-center rounded-lg transition-colors ${
             canSubmit
               ? "cursor-pointer bg-action text-ink-on-action hover:bg-action-hover"
               : "cursor-not-allowed bg-action-disabled text-ink-on-disabled"

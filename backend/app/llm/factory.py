@@ -26,3 +26,19 @@ def get_provider(name: str | None = None) -> LLMProvider:
     if name not in BUILDERS:
         raise ValueError(f"Unknown LLM_PROVIDER '{name}'. Options: {list(BUILDERS)}")
     return BUILDERS[name]()
+
+
+def get_vision_provider() -> LLMProvider | None:
+    model = os.getenv("VISION_MODEL", "").strip()
+    if not model:
+        return None
+    key = os.getenv("VISION_API_KEY")
+    if not key and os.getenv("LLM_PROVIDER", "nvidia").lower() == "nvidia":
+        key = os.getenv("LLM_API_KEY")
+    if not key:
+        raise RuntimeError("Set VISION_API_KEY to an NVIDIA key when using a separate text provider.")
+    return NvidiaNimProvider(
+        api_key=key,
+        model=model,
+        requests_per_minute=int(os.getenv("NVIDIA_REQUESTS_PER_MINUTE", "0")) or None,
+    )

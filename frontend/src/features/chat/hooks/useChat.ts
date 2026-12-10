@@ -8,6 +8,7 @@ import {
   type Artifact,
 } from "../schemas/artifact-schema";
 import {
+  type Citation,
   type ChatResponse,
   type ChatStreamEvent,
   type Evidence,
@@ -36,6 +37,7 @@ export interface ChatMessage extends Message {
   status?: "streaming" | "done" | "error";
   stepsLog?: AgentStepEntry[];
   evidence?: Evidence[];
+  citations?: Citation[];
   steps?: number;
   errorMessage?: string;
 }
@@ -132,10 +134,12 @@ export function useChat(attachmentsEnabled = false) {
   );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pendingFiles, setPendingFiles] = useState<Artifact[]>([]);
+  const [uploadPreviews, setUploadPreviews] = useState<{ id: string; filename: string }[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const uploadRef = useRef<AbortController | null>(null);
+  const deletedFileIds = useRef(new Set<string>());
 
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -168,7 +172,8 @@ export function useChat(attachmentsEnabled = false) {
               }
               if (event.type === "artifact") {
                 const files = msg.files ?? [];
-                return files.some((file) => file.id === event.file.id)
+                return deletedFileIds.current.has(event.file.id)
+                  || files.some((file) => file.id === event.file.id)
                   ? msg
                   : { ...msg, files: [...files, event.file] };
               }
@@ -178,6 +183,9 @@ export function useChat(attachmentsEnabled = false) {
                   ...msg,
                   content: event.answer,
                   evidence: event.evidence,
+                  citations: event.citations?.filter((citation) =>
+                    !deletedFileIds.current.has(citation.file_id),
+                  ),
                   steps: event.steps,
                   stepsLog: nextLogs,
                   status: "done",
@@ -216,6 +224,25 @@ export function useChat(attachmentsEnabled = false) {
     },
   });
 
+  const addPendingFile = (file: Artifact) => {
+    setPendingFiles((current) => (
+      current.length >= MAX_CHAT_ATTACHMENTS
+      || deletedFileIds.current.has(file.id)
+      || current.some((entry) => entry.id === file.id)
+    ) ? current : [...current, file]);
+  };
+
+  const attachSavedFile = (file: Artifact) => {
+    if (
+      !chatId || uploadRef.current || mutation.isPending
+      || pendingFiles.length >= MAX_CHAT_ATTACHMENTS
+      || deletedFileIds.current.has(file.id)
+      || pendingFiles.some((entry) => entry.id === file.id)
+    ) return false;
+    addPendingFile(file);
+    return true;
+  };
+
   const attachFiles = async (incoming: File[]) => {
     if (!chatId || !incoming.length || uploadRef.current || mutation.isPending) return;
     const errors: string[] = [];
@@ -228,24 +255,31 @@ export function useChat(attachmentsEnabled = false) {
     if (candidates.length > remaining) {
       errors.push(`Attach up to ${MAX_CHAT_ATTACHMENTS} files per message.`);
     }
-    const files = candidates.slice(0, remaining);
+    const files = candidates.slice(0, remaining).map((file) => ({
+      file, id: crypto.randomUUID(), filename: file.name,
+    }));
     setUploadError(errors.join(" "));
     if (!files.length) return;
 
     const controller = new AbortController();
     uploadRef.current = controller;
     setIsUploading(true);
+    setUploadPreviews(files.map(({ id, filename }) => ({ id, filename })));
     try {
-      for (const file of files) {
+      for (const { file, id } of files) {
         try {
           const saved = await uploadArtifact(file, controller.signal);
           if (controller.signal.aborted) return;
-          setPendingFiles((current) => [...current, saved]);
+          addPendingFile(saved);
           void queryClient.invalidateQueries({ queryKey: ["files"] });
         } catch (error) {
           if (controller.signal.aborted) return;
           const detail = error instanceof Error ? error.message : "Could not upload this file.";
           errors.push(`${file.name}: ${detail}`);
+        } finally {
+          if (uploadRef.current === controller) {
+            setUploadPreviews((previews) => previews.filter((preview) => preview.id !== id));
+          }
         }
       }
       setUploadError(errors.join(" "));
@@ -259,6 +293,18 @@ export function useChat(attachmentsEnabled = false) {
 
   const removePendingFile = (id: string) => {
     setPendingFiles((files) => files.filter((file) => file.id !== id));
+  };
+
+  const removeDeletedFile = (id: string) => {
+    deletedFileIds.current.add(id);
+    removePendingFile(id);
+    setMessages((current) => current.map((message) => {
+      const files = message.files?.filter((file) => file.id !== id);
+      const citations = message.citations?.filter((citation) => citation.file_id !== id);
+      return files?.length === message.files?.length && citations?.length === message.citations?.length
+        ? message
+        : { ...message, files, citations };
+    }));
   };
 
   const submit = (rawQuestion: string) => {
@@ -310,9 +356,11 @@ export function useChat(attachmentsEnabled = false) {
     abortRef.current = null;
     uploadRef.current?.abort();
     uploadRef.current = null;
+    deletedFileIds.current.clear();
     setChatId(attachmentsEnabled ? crypto.randomUUID() : undefined);
     setPendingFiles([]);
     setIsUploading(false);
+    setUploadPreviews([]);
     setUploadError("");
     setMessages([]);
     mutation.reset();
@@ -322,8 +370,11 @@ export function useChat(attachmentsEnabled = false) {
     messages,
     chatId,
     pendingFiles,
+    uploadPreviews,
     attachFiles,
+    attachSavedFile,
     removePendingFile,
+    removeDeletedFile,
     isUploading,
     uploadError,
     submit,

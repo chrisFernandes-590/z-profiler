@@ -1,9 +1,8 @@
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { AlertCircle } from "lucide-react";
+import { Activity, AlertCircle } from "lucide-react";
 import type { ChatMessage } from "../hooks/useChat";
 import { AgentSteps } from "./AgentSteps";
 import { ArtifactList } from "./ArtifactList";
+import { MessageAnswer } from "./MessageAnswer";
 
 interface MessageListProps {
   messages: ChatMessage[];
@@ -12,14 +11,14 @@ interface MessageListProps {
 
 export function MessageList({ messages, debugMode }: MessageListProps) {
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {messages.map((message) => {
         if (message.role === "user") {
           return (
             <div key={message.id} className="flex justify-end">
-              <div className="min-w-0 max-w-user-bubble space-y-2 rounded-bubble bg-surface-subtle px-4 py-2.5 text-sm leading-relaxed text-ink">
-                <p className="whitespace-pre-wrap">{message.content}</p>
-                {message.files?.length ? <ArtifactList files={message.files} /> : null}
+              <div className="min-w-0 max-w-[min(92%,36rem)] space-y-2 rounded-bubble rounded-br-sm border border-edge bg-surface-subtle px-4 py-3 text-sm leading-relaxed text-ink">
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
+                {message.files?.length ? <ArtifactList files={message.files} layout="cards" /> : null}
               </div>
             </div>
           );
@@ -30,7 +29,13 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
         const stepsLog = message.stepsLog ?? [];
 
         return (
-          <div key={message.id} className="space-y-3">
+          <article key={message.id} aria-label="Z-Profiler reply" className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink-secondary">
+              <span className="grid size-6 place-items-center rounded-md bg-accent-bg text-accent">
+                <Activity className="size-3.5" aria-hidden="true" />
+              </span>
+              Z-Profiler
+            </div>
             <AgentSteps
               stepsLog={stepsLog}
               isStreaming={isStreaming}
@@ -46,15 +51,15 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
             )}
 
             {message.content && (
-              <div className="chat-prose">
-                <Markdown remarkPlugins={[remarkGfm]}>
-                  {message.content}
-                </Markdown>
-              </div>
+              <MessageAnswer
+                messageId={message.id}
+                content={message.content}
+                citations={message.citations}
+              />
             )}
 
-            {message.files?.length ? <ArtifactList files={message.files} /> : null}
-          </div>
+            {message.files?.length ? <ArtifactList files={message.files} layout="cards" /> : null}
+          </article>
         );
       })}
     </div>

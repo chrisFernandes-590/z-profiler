@@ -59,13 +59,19 @@ class NeonServices:
             ),
         )
         self.storage = S3ObjectStorage(s3, PORTFOLIO_BUCKET)
-        self.artifacts = ArtifactService(self._connect, self.storage)
+        self.rag = None
+        if os.getenv("RAG_ENABLED", "").lower() in {"1", "true"}:
+            from app.rag.service import RagService
+
+            self.rag = RagService(self._connect)
+        self.artifacts = ArtifactService(self._connect, self.storage, self.rag)
 
     @classmethod
     def from_env(cls):
         root = Path(__file__).resolve().parents[2]
         env_file = root / ".env"
         load_dotenv(env_file if env_file.is_file() else root / ".env.local")
+        load_dotenv(root / "backend" / ".env")
         required = (
             "DATABASE_URL",
             "NEON_AUTH_BASE_URL",
@@ -161,6 +167,12 @@ if __name__ == "__main__":
                 )
             """)
             apply_artifact_schema(conn)
+            if neon.rag is not None:
+                from app.rag.service import apply_rag_schema
+
+                apply_rag_schema(conn)
     except psycopg.Error as exc:
         raise SystemExit(f"Postgres schema migration failed ({type(exc).__name__}).") from None
     print("Postgres portfolio and artifact schemas are ready.")
+    if neon.rag is not None:
+        print("Postgres document search schema is ready.")

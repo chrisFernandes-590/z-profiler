@@ -144,7 +144,7 @@ function AccountActions({ client }: { client: AuthClient }) {
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 px-6 text-ink-secondary">
+    <div className="flex flex-wrap items-center justify-end gap-x-1 text-ink-secondary lg:flex-col lg:items-stretch [&>button]:text-left">
       <input ref={fileInput} type="file" accept=".csv,.json,text/csv,application/json" hidden onChange={importPortfolio} />
       {message && <span role="status" className="text-xs">{message}</span>}
       <button className={buttonStyle} type="button" disabled={pending} onClick={() => fileInput.current?.click()}>

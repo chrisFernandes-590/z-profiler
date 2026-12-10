@@ -1,9 +1,8 @@
 import csv
 from io import StringIO
 
+from app.neon import MAX_PORTFOLIO_HOLDINGS, Holding, Portfolio
 from pydantic import ValidationError
-
-from app.neon import Holding, MAX_PORTFOLIO_HOLDINGS, Portfolio
 
 COLUMNS = {"ticker": "Instrument", "quantity": "Qty.", "buy_price": "Avg. cost"}
 
@@ -19,13 +18,19 @@ def parse_zerodha_holdings(data: bytes) -> Portfolio:
     try:
         reader.fieldnames = [name.strip() for name in reader.fieldnames or []]
         if any(reader.fieldnames.count(column) != 1 for column in COLUMNS.values()):
-            raise ValueError("Use a Zerodha holdings CSV with Instrument, Qty., and Avg. cost columns.")
+            raise ValueError(
+                "Use a Zerodha holdings CSV with Instrument, Qty., and Avg. cost columns."
+            )
 
         for row in reader:
             if len(holdings) >= MAX_PORTFOLIO_HOLDINGS:
-                raise ValueError(f"Import up to {MAX_PORTFOLIO_HOLDINGS} holdings at a time.")
+                raise ValueError(
+                    f"Import up to {MAX_PORTFOLIO_HOLDINGS} holdings at a time."
+                )
             if None in row or any(row[column] is None for column in COLUMNS.values()):
-                raise ValueError(f"CSV row {reader.line_num} has the wrong number of columns.")
+                raise ValueError(
+                    f"CSV row {reader.line_num} has the wrong number of columns."
+                )
 
             values = {field: row[column].strip() for field, column in COLUMNS.items()}
             ticker = values["ticker"].upper()
@@ -38,7 +43,9 @@ def parse_zerodha_holdings(data: bytes) -> Portfolio:
             except ValidationError as exc:
                 field = exc.errors(include_input=False)[0]["loc"][0]
                 column = COLUMNS[field]
-                raise ValueError(f"CSV row {reader.line_num} has an invalid {column} value.") from exc
+                raise ValueError(
+                    f"CSV row {reader.line_num} has an invalid {column} value."
+                ) from exc
     except csv.Error as exc:
         raise ValueError(f"Malformed CSV near row {max(1, reader.line_num)}.") from exc
 

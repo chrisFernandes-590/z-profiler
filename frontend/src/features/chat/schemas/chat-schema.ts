@@ -27,11 +27,20 @@ export const EvidenceSchema = z.object({
   result: ToolResultSchema,
 });
 
+const CitationSchema = z.object({
+  id: z.string().regex(/^S[1-9]\d*$/),
+  file_id: z.uuid(),
+  filename: z.string(),
+  location: z.string(),
+  excerpt: z.string(),
+});
+
 export const ChatResponseSchema = z.object({
   answer: z.string(),
   evidence: z.array(EvidenceSchema),
   steps: z.number(),
   artifacts: z.array(ArtifactSchema).optional(),
+  citations: z.array(CitationSchema).optional(),
 });
 
 export const StepEventSchema = z.object({
@@ -64,6 +73,7 @@ export const FinalEventSchema = z.object({
   answer: z.string(),
   evidence: z.array(EvidenceSchema),
   steps: z.number(),
+  citations: z.array(CitationSchema).optional(),
 });
 
 const TextDeltaEventSchema = z.object({
@@ -96,5 +106,6 @@ export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 export type ChatResponse = z.infer<typeof ChatResponseSchema>;
 export type ToolResult = z.infer<typeof ToolResultSchema>;
 export type Evidence = z.infer<typeof EvidenceSchema>;
+export type Citation = z.infer<typeof CitationSchema>;
 export type Message = z.infer<typeof MessageSchema>;
 export type ChatStreamEvent = z.infer<typeof ChatStreamEventSchema>;

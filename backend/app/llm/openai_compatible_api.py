@@ -103,14 +103,14 @@ class OpenAICompatibleProvider(LLMProvider):
                     yield self._chat_sync(kwargs)
                 return
             except APITimeoutError as e:
-                logger.error("LLM request timed out (model=%s): %s", self.model, e)
+                logger.error("LLM request timed out (model=%s)", self.model)
                 raise LLMProviderError(
                     "The model took too long to respond.",
                     status_code=504,
                     kind="timeout",
                 ) from e
             except AuthenticationError as e:
-                logger.error("LLM authentication failed (model=%s): %s", self.model, e)
+                logger.error("LLM authentication failed (model=%s)", self.model)
                 raise LLMProviderError(
                     "The API key was rejected.",
                     status_code=401,
@@ -123,7 +123,7 @@ class OpenAICompatibleProvider(LLMProvider):
                         "LLM call failed after %d attempt(s) (model=%s): %s",
                         attempt + 1,
                         self.model,
-                        e,
+                        type(e).__name__,
                     )
                     raise _translate_error(e) from e
                 delay = min(2 * 2**attempt, 4)
@@ -132,17 +132,17 @@ class OpenAICompatibleProvider(LLMProvider):
                     attempt + 1,
                     self.max_retries + 1,
                     self.model,
-                    e,
+                    type(e).__name__,
                     delay,
                 )
                 time.sleep(delay)
             except APIStatusError as e:
-                logger.error("LLM API status error (model=%s): %s", self.model, e)
+                logger.error("LLM API status error (model=%s): %d", self.model, e.status_code)
                 raise _translate_error(e) from e
             except APIError as e:
-                logger.error("LLM API error (model=%s): %s", self.model, e)
+                logger.error("LLM API error (model=%s): %s", self.model, type(e).__name__)
                 raise LLMProviderError(
-                    f"Model API error ({type(e).__name__}): {e}",
+                    f"Model API error ({type(e).__name__}).",
                     status_code=502,
                     kind="api_error",
                 ) from e
@@ -317,7 +317,7 @@ def _translate_error(exc: Exception) -> LLMProviderError:
             kind=f"http_{exc.status_code}",
         )
     return LLMProviderError(
-        f"LLM request failed ({type(exc).__name__}): {exc}",
+        f"LLM request failed ({type(exc).__name__}).",
         status_code=502,
         kind="error",
     )

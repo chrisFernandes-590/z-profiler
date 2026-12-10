@@ -7,8 +7,9 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from app.agent.logger import FailureLogger
-from app.llm.base import LLMProvider, LLMProviderError, LLMResponse
+from app.llm.base import LLMProvider, LLMProviderError, LLMResponse, ToolCall
 from app.tools.base import ToolResult
+from app.tools.chat_search import needs_citation_retry
 from app.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,11 @@ class Agent:
         max_steps: int = 12,
         max_tokens: int = 20_000,
         max_seconds: float = 45.0,
+        *,
+        private_content: bool = False,
+        initial_tool: str | None = None,
+        direct_reply: str | None = None,
+        image_urls: tuple[str, ...] = (),
     ):
         self.provider = provider
         self.registry = registry
@@ -58,6 +64,10 @@ class Agent:
         self.max_steps = max_steps
         self.max_tokens = max_tokens
         self.max_seconds = max_seconds
+        self.private_content = private_content
+        self.initial_tool = initial_tool
+        self.direct_reply = direct_reply
+        self.image_urls = image_urls
 
     def _supports_tool_choice(self) -> bool:
         params = inspect.signature(self.provider.chat).parameters.values()
@@ -77,7 +87,8 @@ class Agent:
         failure_type = (
             f"llm_{exc.kind}" if isinstance(exc, LLMProviderError) else "llm_error"
         )
-        details: dict[str, Any] = {"step": step, "error": str(exc)}
+        details: dict[str, Any] = {"step": step}
+        details["error"] = type(exc).__name__ if self.private_content else str(exc)
         if wrapup:
             details["wrapup"] = True
         if isinstance(exc, LLMProviderError):
@@ -112,12 +123,24 @@ class Agent:
         emit_deltas: bool = True,
     ) -> Iterator[dict[str, Any]]:
         """Run the agent loop, yielding progress, text chunks, and a final answer."""
+        if self.direct_reply is not None:
+            yield {"type": "final", "answer": self.direct_reply, "evidence": [], "steps": 0}
+            return
+
+        user_content: str | list[dict] = question
+        if self.image_urls:
+            user_content = [
+                {"type": "text", "text": question},
+                *({"type": "image_url", "image_url": {"url": url}} for url in self.image_urls),
+            ]
+        prior_messages = [] if self.image_urls else (history or [])
         messages = [
             {"role": "system", "content": self.system_prompt},
-            *(history or []),
-            {"role": "user", "content": question},
+            *prior_messages,
+            {"role": "user", "content": user_content},
         ]
         evidence: list[dict] = []
+        logged_question = "[private chat]" if self.private_content else question
         seen: dict[tuple[str, str], ToolResult] = {}
         budget = Budget(
             max_steps=self.max_steps,
@@ -126,6 +149,7 @@ class Agent:
         )
 
         exhausted_reason: str | None = None
+        retrying_citations = False
         while True:
             exhausted_reason = budget.exhausted()
             if exhausted_reason is not None:
@@ -141,17 +165,54 @@ class Agent:
                 "message": f"Agent step {step}/{budget.max_steps}",
             }
             try:
-                resp = yield from self._chat(
-                    messages, self.registry.schemas(), emit_deltas=emit_deltas
-                )
+                if step == 1 and self.initial_tool is not None:
+                    # Seed attached-file evidence through the same path as model tool calls.
+                    call = ToolCall("call_attachment_context", self.initial_tool, {"query": question})
+                    resp = LLMResponse(
+                        text=None,
+                        tool_calls=[call],
+                        assistant_message={
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [{
+                                "id": call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": call.name,
+                                    "arguments": json.dumps(call.arguments),
+                                },
+                            }],
+                        },
+                    )
+                else:
+                    tool_choice = "none" if retrying_citations and self._supports_tool_choice() else None
+                    resp = yield from self._chat(
+                        messages, self.registry.schemas() if not retrying_citations or tool_choice else None,
+                        tool_choice=tool_choice, emit_deltas=emit_deltas,
+                    )
             except Exception as e:
-                logger.error("Provider error on step %d: %s", step, e)
-                self._log_provider_error(question, step, e)
+                logger.error("Provider error on step %d (%s)", step, type(e).__name__)
+                self._log_provider_error(logged_question, step, e)
                 raise
 
             budget.tokens += getattr(resp, "usage_tokens", 0) or 0
 
             if not resp.tool_calls:
+                if (
+                    not retrying_citations and budget.exhausted() is None
+                    and needs_citation_retry(resp.text or "", evidence)
+                ):
+                    messages.extend([
+                        {"role": "assistant", "content": resp.text or ""},
+                        {"role": "user", "content": (
+                            "Revise your answer to my original request using the retrieved passages. "
+                            "Use exact inline source IDs from the results, such as [S1], "
+                            "for claims about the document. Label proposed changes as suggestions. "
+                            "If the passages are insufficient, say which information is missing."
+                        )},
+                    ])
+                    retrying_citations = True
+                    continue
                 yield {
                     "type": "final",
                     "answer": resp.text or "",
@@ -163,7 +224,7 @@ class Agent:
             messages.append(resp.assistant_message)
             for call in resp.tool_calls:
                 visible_arguments = self.registry.visible_arguments(call.name, call.arguments)
-                logger.info("Calling tool %s(%s)", call.name, visible_arguments)
+                logger.info("Calling tool %s", call.name)
                 yield {
                     "type": "tool_call",
                     "step": step,
@@ -178,9 +239,7 @@ class Agent:
                 else:
                     key = (call.name, json.dumps(call.arguments, sort_keys=True))
                     if key in seen:
-                        logger.info(
-                            "Using cached result for %s(%s)", call.name, visible_arguments
-                        )
+                        logger.info("Using cached result for %s", call.name)
                         result = seen[key]
                         cached = True
                     else:
@@ -190,14 +249,16 @@ class Agent:
                         cached = False
 
                 if not cached and call.name == "report_gap" and self.logger:
-                    self.logger.log(question, "reported_gap", call.arguments)
+                    self.logger.log(
+                        logged_question, "reported_gap",
+                        None if self.private_content else call.arguments,
+                    )
 
                 if not cached and not result.ok and self.logger:
-                    self.logger.log(
-                        question,
-                        result.failure_type or "tool_error",
-                        {"tool": call.name, "error": result.error},
-                    )
+                    details = {"tool": call.name}
+                    if not self.private_content:
+                        details["error"] = result.error or ""
+                    self.logger.log(logged_question, result.failure_type or "tool_error", details)
                 result_dict = asdict(result)
                 evidence.append(
                     {
@@ -253,14 +314,14 @@ class Agent:
                 emit_deltas=emit_deltas,
             )
         except Exception as e:
-            logger.error("Provider error during wrap-up: %s", e)
-            self._log_provider_error(question, budget.steps, e, wrapup=True)
+            logger.error("Provider error during wrap-up (%s)", type(e).__name__)
+            self._log_provider_error(logged_question, budget.steps, e, wrapup=True)
             raise
 
         budget.tokens += getattr(resp, "usage_tokens", 0) or 0
         if self.logger:
             self.logger.log(
-                question,
+                logged_question,
                 "budget_exhausted",
                 {
                     "reason": exhausted_reason,
