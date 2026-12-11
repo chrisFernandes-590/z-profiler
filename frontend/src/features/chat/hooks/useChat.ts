@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { uploadArtifact } from "../api/artifacts";
+import { loadTranscript } from "../api/chat-memory";
 import { streamChat } from "../api/send-chat";
 import {
   MAX_ARTIFACT_BYTES,
@@ -40,6 +41,11 @@ export interface ChatMessage extends Message {
   citations?: Citation[];
   steps?: number;
   errorMessage?: string;
+  startedAt?: number;
+  finishedAt?: number;
+  isWriting?: boolean;
+  saveWarning?: string;
+  saved?: boolean;
 }
 
 interface SendVariables {
@@ -48,7 +54,17 @@ interface SendVariables {
   history: Message[];
   signal: AbortSignal;
   chatId?: string;
+  turnId?: string;
   attachmentIds?: string[];
+  redo?: boolean;
+  previous?: ChatMessage;
+}
+
+function recentHistory(messages: ChatMessage[]): Message[] {
+  return messages
+    .filter((message) => message.status !== "streaming" && message.status !== "error" && message.content)
+    .slice(-10)
+    .map(({ role, content }) => ({ role, content }));
 }
 
 function applyStreamEvent(
@@ -127,11 +143,18 @@ function applyStreamEvent(
   return logs;
 }
 
-export function useChat(attachmentsEnabled = false) {
+export function useChat(ownerId?: string) {
   const queryClient = useQueryClient();
-  const [chatId, setChatId] = useState(() =>
-    attachmentsEnabled ? crypto.randomUUID() : undefined,
-  );
+  const storageKey = ownerId ? `z-profiler:active-chat:${ownerId}` : undefined;
+  const [restoreTarget, setRestoreTarget] = useState(() => {
+    const id = storageKey ? sessionStorage.getItem(storageKey) : null;
+    return id ? { id } : null;
+  });
+  const [chatId, setChatId] = useState(() => restoreTarget?.id ?? (ownerId ? crypto.randomUUID() : undefined));
+  const [isRestoring, setIsRestoring] = useState(Boolean(restoreTarget));
+  const [historyError, setHistoryError] = useState("");
+  const [before, setBefore] = useState<number | null>(null);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pendingFiles, setPendingFiles] = useState<Artifact[]>([]);
   const [uploadPreviews, setUploadPreviews] = useState<{ id: string; filename: string }[]>([]);
@@ -139,12 +162,34 @@ export function useChat(attachmentsEnabled = false) {
   const [uploadError, setUploadError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const uploadRef = useRef<AbortController | null>(null);
+  const restoreRef = useRef<AbortController | null>(null);
+  const olderRef = useRef<AbortController | null>(null);
   const deletedFileIds = useRef(new Set<string>());
 
   useEffect(() => () => {
     abortRef.current?.abort();
     uploadRef.current?.abort();
+    olderRef.current?.abort();
   }, []);
+
+  useEffect(() => {
+    if (!restoreTarget) return;
+    const controller = new AbortController();
+    restoreRef.current = controller;
+    void loadTranscript(restoreTarget.id, null, controller.signal)
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setMessages(page.messages);
+        setBefore(page.next_before);
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setHistoryError(error.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsRestoring(false);
+      });
+    return () => controller.abort();
+  }, [restoreTarget]);
 
   const updateAssistantMessage = (
     assistantId: string,
@@ -157,18 +202,25 @@ export function useChat(attachmentsEnabled = false) {
 
   const mutation = useMutation<ChatResponse, Error, SendVariables>({
     retry: false,
-    mutationFn: ({ assistantId, question, history, signal, chatId, attachmentIds }) =>
+    mutationFn: ({ assistantId, question, history, signal, chatId, turnId, attachmentIds, redo }) =>
       streamChat(
-        { question, history, chat_id: chatId, attachment_ids: attachmentIds },
+        { question, history, chat_id: chatId, turn_id: turnId, attachment_ids: attachmentIds, redo },
         {
           signal,
           onEvent: (event) => {
-            if (event.type === "artifact" && !signal.aborted) {
+            if (signal.aborted) return;
+            if (event.type === "artifact") {
               void queryClient.invalidateQueries({ queryKey: ["files"] });
             }
+            if (event.type === "final" && !event.save_warning && storageKey && chatId) {
+              sessionStorage.setItem(storageKey, chatId);
+              void queryClient.invalidateQueries({ queryKey: ["chats", ownerId] });
+              void queryClient.invalidateQueries({ queryKey: ["memories", ownerId] });
+            }
+            const finishedAt = event.type === "final" || event.type === "error" ? Date.now() : undefined;
             updateAssistantMessage(assistantId, (msg) => {
               if (event.type === "delta") {
-                return { ...msg, content: msg.content + event.text };
+                return { ...msg, isWriting: true, content: msg.content + event.text };
               }
               if (event.type === "artifact") {
                 const files = msg.files ?? [];
@@ -184,11 +236,14 @@ export function useChat(attachmentsEnabled = false) {
                   content: event.answer,
                   evidence: event.evidence,
                   citations: event.citations?.filter((citation) =>
-                    !deletedFileIds.current.has(citation.file_id),
+                    !("file_id" in citation) || !deletedFileIds.current.has(citation.file_id),
                   ),
                   steps: event.steps,
+                  finishedAt,
                   stepsLog: nextLogs,
                   status: "done",
+                  saveWarning: event.save_warning,
+                  saved: redo || Boolean(turnId && !event.save_warning),
                 };
               }
               if (event.type === "error") {
@@ -196,6 +251,7 @@ export function useChat(attachmentsEnabled = false) {
                   ...msg,
                   stepsLog: nextLogs,
                   status: "error",
+                  finishedAt,
                   errorMessage: event.detail,
                 };
               }
@@ -203,6 +259,7 @@ export function useChat(attachmentsEnabled = false) {
                 ...msg,
                 // Text from a turn that calls tools is superseded by the next answer.
                 content: event.type === "tool_call" ? "" : msg.content,
+                isWriting: event.type === "tool_call" ? false : msg.isWriting,
                 stepsLog: nextLogs,
               };
             });
@@ -210,17 +267,22 @@ export function useChat(attachmentsEnabled = false) {
         },
       ),
     onError: (err, variables) => {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (variables.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
         return;
       }
-      updateAssistantMessage(variables.assistantId, (msg) => ({
-        ...msg,
-        status: "error",
-        errorMessage: err.message,
-        stepsLog: (msg.stepsLog ?? []).map((entry) =>
-          entry.status === "running" ? { ...entry, status: "error" } : entry,
-        ),
-      }));
+      const finishedAt = Date.now();
+      updateAssistantMessage(variables.assistantId, (msg) => {
+        if (msg.status === "done") return msg;
+        if (variables.previous) {
+          return { ...variables.previous, saveWarning: `Could not redo the reply. ${err.message}` };
+        }
+        return {
+          ...msg, status: "error", finishedAt: msg.finishedAt ?? finishedAt, errorMessage: err.message,
+          stepsLog: (msg.stepsLog ?? []).map((entry) =>
+            entry.status === "running" ? { ...entry, status: "error" } : entry,
+          ),
+        };
+      });
     },
   });
 
@@ -234,7 +296,7 @@ export function useChat(attachmentsEnabled = false) {
 
   const attachSavedFile = (file: Artifact) => {
     if (
-      !chatId || uploadRef.current || mutation.isPending
+      !chatId || isRestoring || uploadRef.current || mutation.isPending
       || pendingFiles.length >= MAX_CHAT_ATTACHMENTS
       || deletedFileIds.current.has(file.id)
       || pendingFiles.some((entry) => entry.id === file.id)
@@ -244,7 +306,7 @@ export function useChat(attachmentsEnabled = false) {
   };
 
   const attachFiles = async (incoming: File[]) => {
-    if (!chatId || !incoming.length || uploadRef.current || mutation.isPending) return;
+    if (!chatId || !incoming.length || isRestoring || uploadRef.current || mutation.isPending) return;
     const errors: string[] = [];
     const candidates = incoming.filter((file) => {
       if (file.size <= MAX_ARTIFACT_BYTES) return true;
@@ -300,7 +362,7 @@ export function useChat(attachmentsEnabled = false) {
     removePendingFile(id);
     setMessages((current) => current.map((message) => {
       const files = message.files?.filter((file) => file.id !== id);
-      const citations = message.citations?.filter((citation) => citation.file_id !== id);
+      const citations = message.citations?.filter((citation) => !("file_id" in citation) || citation.file_id !== id);
       return files?.length === message.files?.length && citations?.length === message.citations?.length
         ? message
         : { ...message, files, citations };
@@ -309,23 +371,21 @@ export function useChat(attachmentsEnabled = false) {
 
   const submit = (rawQuestion: string) => {
     const question = rawQuestion.trim();
-    if (!question || mutation.isPending || uploadRef.current) return;
+    if (!question || isRestoring || mutation.isPending || uploadRef.current) return;
+    const persistent = Boolean(storageKey && chatId);
 
-    // Strip UI-only fields and cap at the last 10 completed messages
-    const history: Message[] = messages
-      .filter((msg) => msg.status !== "streaming" && msg.status !== "error" && msg.content)
-      .slice(-10)
-      .map(({ role, content }) => ({ role, content }));
+    const history = persistent ? [] : recentHistory(messages);
 
     const userId = crypto.randomUUID();
-    const assistantId = crypto.randomUUID();
+    const assistantId = persistent ? `${userId}:assistant` : crypto.randomUUID();
     const controller = new AbortController();
     abortRef.current = controller;
+    const startedAt = Date.now();
 
     setMessages((prev) => [
       ...prev,
       {
-        id: userId,
+        id: persistent ? `${userId}:user` : userId,
         role: "user",
         content: question,
         files: pendingFiles,
@@ -335,6 +395,7 @@ export function useChat(attachmentsEnabled = false) {
         role: "assistant",
         content: "",
         status: "streaming",
+        startedAt,
         stepsLog: [],
       },
     ]);
@@ -347,23 +408,88 @@ export function useChat(attachmentsEnabled = false) {
       history,
       signal: controller.signal,
       chatId,
+      turnId: persistent ? userId : undefined,
       attachmentIds: pendingFiles.length ? pendingFiles.map((file) => file.id) : undefined,
     });
   };
 
-  const reset = () => {
+  const redo = (assistantId: string) => {
+    const reply = messages.at(-1);
+    const question = messages.at(-2);
+    if (
+      !reply || reply.id !== assistantId || reply.role !== "assistant" || question?.role !== "user"
+      || /^\s*(?:\/remember(?:\s|$)|remember that\s)/i.test(question.content)
+      || isRestoring || mutation.isPending || uploadRef.current
+    ) return;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const turnId = storageKey && chatId ? reply.id.split(":")[0] : undefined;
+    const startedAt = Date.now();
+    updateAssistantMessage(assistantId, () => ({
+      id: assistantId, role: "assistant", status: "streaming", content: "", startedAt, stepsLog: [],
+    }));
+    mutation.mutate({
+      assistantId,
+      question: question.content,
+      history: turnId ? [] : recentHistory(messages.slice(0, -2)),
+      signal: controller.signal,
+      chatId,
+      turnId,
+      redo: turnId ? (reply.saved ?? reply.status === undefined) : undefined,
+      attachmentIds: question.files?.map((file) => file.id),
+      previous: reply.content ? reply : undefined,
+    });
+  };
+
+  const switchChat = (savedId?: string) => {
     abortRef.current?.abort();
     abortRef.current = null;
     uploadRef.current?.abort();
     uploadRef.current = null;
+    restoreRef.current?.abort();
+    olderRef.current?.abort();
+    olderRef.current = null;
     deletedFileIds.current.clear();
-    setChatId(attachmentsEnabled ? crypto.randomUUID() : undefined);
+    setRestoreTarget(savedId ? { id: savedId } : null);
+    setIsRestoring(Boolean(savedId));
+    setHistoryError("");
+    setBefore(null);
+    setIsLoadingOlder(false);
+    setChatId(savedId ?? (ownerId ? crypto.randomUUID() : undefined));
+    if (storageKey) {
+      if (savedId) sessionStorage.setItem(storageKey, savedId);
+      else sessionStorage.removeItem(storageKey);
+    }
     setPendingFiles([]);
     setIsUploading(false);
     setUploadPreviews([]);
     setUploadError("");
     setMessages([]);
     mutation.reset();
+  };
+
+  const loadOlder = async () => {
+    if (!chatId || before === null || olderRef.current) return;
+    const controller = new AbortController();
+    olderRef.current = controller;
+    setIsLoadingOlder(true);
+    setHistoryError("");
+    try {
+      const page = await loadTranscript(chatId, before, controller.signal);
+      if (controller.signal.aborted) return;
+      setMessages((current) => [...page.messages, ...current]);
+      setBefore(page.next_before);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setHistoryError(error instanceof Error ? error.message : "Could not load older messages.");
+      }
+    } finally {
+      if (olderRef.current === controller) {
+        olderRef.current = null;
+        setIsLoadingOlder(false);
+      }
+    }
   };
 
   return {
@@ -378,7 +504,14 @@ export function useChat(attachmentsEnabled = false) {
     isUploading,
     uploadError,
     submit,
-    reset,
+    redo,
+    reset: () => switchChat(),
+    openChat: switchChat,
+    loadOlder,
+    hasOlder: before !== null,
+    isLoadingOlder,
+    isRestoring,
+    historyError,
     isPending: mutation.isPending,
     error: mutation.error,
   };

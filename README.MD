@@ -19,7 +19,7 @@ Most "chat with your data" demos hard-code screens and let the model guess numbe
 - [x] Class-based backend: `LLMProvider`, `Tool`, `ToolRegistry`, `Agent`
 - [x] Providers: NVIDIA NIM, Ollama, generic OpenAI-compatible (`OpenAICompatibleProvider`)
 - [x] Tools: `get_stock_price` (`yfinance` + Nifty 50 / Sensex aliases), `get_portfolio`, `get_portfolio_summary` (concurrent P&L), safe `calculate`, `report_gap`
-- [x] Conversation history (`history` up to 10 messages on `/chat` and `/chat/stream`)
+- [x] Signed-in chat history, rolling summaries, and explicit cross-chat memories on `/chat` and `/chat/stream` (up to 10 browser-supplied messages in local mode)
 - [x] Streaming NDJSON endpoint (`POST /chat/stream`) and `Agent.run_stream`
 - [x] Loop `Budget` (`max_steps=12`, `max_tokens=20_000`, `max_seconds=45.0`) with forced tool-free wrap-up (`tool_choice="none"`) and per-request tool caching
 - [x] Hardened LLM client: internal `stream=True` with wall-clock timeout (`45s`), `max_tokens=4096`, truncation guard for thinking models, no timeout retries, and typed `LLMProviderError` kinds
@@ -143,6 +143,22 @@ FastAPI runs as a Python service. The Neon CLI reads [neon.ts](neon.ts) to manag
 For a Zerodha CSV without exchange suffixes, the importer maps stock symbols to NSE and numeric security codes to BSE. It preserves an existing `.NS` or `.BO` suffix.
 
 For a hosted frontend, register its exact origin in Neon Auth and set `APP_ORIGINS` on the backend to the allowed origins separated by spaces. Set `VITE_API_URL` at build time to the FastAPI URL. For separate deployment directories, pass each Neon variable to the Python process and pass `NEON_AUTH_BASE_URL` to the frontend build. Only the public Auth URL is included in the frontend bundle.
+
+### Chat history and memory
+
+For an existing Neon installation, run `python -m app.neon` from `backend/` on your development branch before starting the updated app. It creates the chat history and memory tables.
+
+- **History** reopens signed-in chats and lets you load earlier messages. The active chat also reopens on refresh in the same browser tab. The transcript stores completed questions and answers. Previous sessions that existed only in browser state have no saved transcript.
+- **Short-term memory** uses recent turns and a rolling summary for the current chat. Once eight turns accumulate beyond the summary, the configured text model summarizes the oldest four after the reply. If summarization keeps failing, older turns can temporarily fall outside the prompt window while remaining available in History.
+- **Long-term memory** saves explicit requests such as `/remember I prefer INR in portfolio summaries` or `Remember that I prefer INR in portfolio summaries`. Relevant saved entries are available in other chats for the same user. Open **Memory** to edit or forget an entry and view its original chat. Forgetting removes the saved entry from future cross-chat recall. Its original message stays in History.
+
+On hosted models, recent chat text, summaries, and relevant saved memories may be sent to the configured model provider. Local chats without Neon still use browser session context.
+
+### Web search
+
+English Wikipedia search works without a key. For broader results, set `TAVILY_API_KEY` in `backend/.env` or your backend host's environment, then restart FastAPI. Tavily's free plan includes 1,000 monthly credits, and a basic search uses one credit. If you already use Brave, `BRAVE_SEARCH_API_KEY` continues to work when no Tavily key is configured. The selected provider receives public search terms. Open **Thinking** to see the query and follow result links.
+
+If you use Neon chat history, run `python -m app.neon` from `backend/` to restore web citations and downloadable files when reopening newly saved replies.
 
 ### Chat files
 

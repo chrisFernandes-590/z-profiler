@@ -163,7 +163,7 @@ def needs_citation_retry(answer: str, evidence: list[dict]) -> bool:
 
 
 def finalize_document_answer(
-    answer: str, evidence: list[dict]
+    answer: str, evidence: list[dict], *, has_web_citations: bool = False,
 ) -> tuple[str, list[dict]]:
     """Resolve citation markers against trusted search results from this turn."""
     searches = [
@@ -188,7 +188,7 @@ def finalize_document_answer(
 
     # Other tools can independently support an answer about portfolios, stocks,
     # or a file format handled by the existing preview.
-    if _has_independent_evidence(evidence):
+    if has_web_citations or _has_independent_evidence(evidence):
         return answer, []
     if any(result["ok"] and result["data"]["indexing"] for result in searches):
         return (

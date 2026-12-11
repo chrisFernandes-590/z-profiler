@@ -72,17 +72,24 @@ export async function deleteArtifact(id: string): Promise<boolean> {
 }
 
 export async function downloadArtifact(file: Pick<Artifact, "id" | "filename">): Promise<void> {
-  const response = await fetch(`${API_URL}/files/${file.id}/content`, {
+  saveDownload(await fetchArtifact(file.id), file.filename);
+}
+
+async function fetchArtifact(id: string): Promise<Blob> {
+  const response = await fetch(`${API_URL}/files/${id}/content`, {
     headers: await apiHeaders(),
     signal: AbortSignal.timeout(120_000),
   });
   await requireSuccess(response, "Could not download this file.");
   // Serve even active formats as an attachment without opening a browser preview.
-  const blob = new Blob([await response.blob()], { type: "application/octet-stream" });
+  return new Blob([await response.blob()], { type: "application/octet-stream" });
+}
+
+function saveDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = file.filename;
+  link.download = filename;
   document.body.appendChild(link);
   try {
     link.click();
@@ -90,4 +97,24 @@ export async function downloadArtifact(file: Pick<Artifact, "id" | "filename">):
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
+}
+
+export async function downloadAllArtifacts(files: Artifact[]): Promise<void> {
+  if (files.length === 1) return downloadArtifact(files[0]);
+  const { zipSync } = await import("fflate");
+  const entries: Record<string, Uint8Array> = Object.create(null);
+  const names = new Set<string>();
+  for (const file of files) {
+    const basename = file.filename.split(/[\\/]/).at(-1)?.replace(/[<>:"|?*]/g, "_").trim();
+    const original = !basename || basename === "." || basename === ".." ? "attachment" : basename;
+    const dot = original.lastIndexOf(".");
+    const ext = dot > 0 ? original.slice(dot) : "";
+    const stem = ext ? original.slice(0, dot) : original;
+    let name = original;
+    for (let i = 2; names.has(name.toLowerCase()); i++) name = `${stem} (${i})${ext}`;
+    names.add(name.toLowerCase());
+    entries[name] = new Uint8Array(await (await fetchArtifact(file.id)).arrayBuffer());
+  }
+  const zipped = zipSync(entries, { level: 0 });
+  saveDownload(new Blob([new Uint8Array(zipped)], { type: "application/zip" }), "response-files.zip");
 }

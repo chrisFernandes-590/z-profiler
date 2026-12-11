@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError
 
+from app.chat_memory import ChatMemory, apply_chat_memory_schema
 from app.file_handling.artifacts import ArtifactService, apply_artifact_schema
 from app.file_handling.s3_compatible import S3ObjectStorage
 
@@ -65,6 +66,7 @@ class NeonServices:
 
             self.rag = RagService(self._connect)
         self.artifacts = ArtifactService(self._connect, self.storage, self.rag)
+        self.chat_memory = ChatMemory(self._connect)
 
     @classmethod
     def from_env(cls):
@@ -167,12 +169,13 @@ if __name__ == "__main__":
                 )
             """)
             apply_artifact_schema(conn)
+            apply_chat_memory_schema(conn)
             if neon.rag is not None:
                 from app.rag.service import apply_rag_schema
 
                 apply_rag_schema(conn)
     except psycopg.Error as exc:
         raise SystemExit(f"Postgres schema migration failed ({type(exc).__name__}).") from None
-    print("Postgres portfolio and artifact schemas are ready.")
+    print("Postgres portfolio, artifact, and chat memory schemas are ready.")
     if neon.rag is not None:
         print("Postgres document search schema is ready.")

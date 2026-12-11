@@ -10,6 +10,8 @@ export const ChatRequestSchema = z.object({
   question: z.string().trim().min(1).max(2000),
   history: z.array(MessageSchema).max(10),
   chat_id: z.uuid().optional(),
+  turn_id: z.uuid().optional(),
+  redo: z.boolean().optional(),
   attachment_ids: z.array(z.uuid()).max(MAX_CHAT_ATTACHMENTS).optional(),
 });
 
@@ -27,7 +29,7 @@ export const EvidenceSchema = z.object({
   result: ToolResultSchema,
 });
 
-const CitationSchema = z.object({
+const DocumentCitationSchema = z.object({
   id: z.string().regex(/^S[1-9]\d*$/),
   file_id: z.uuid(),
   filename: z.string(),
@@ -35,12 +37,22 @@ const CitationSchema = z.object({
   excerpt: z.string(),
 });
 
+export const WebCitationSchema = z.object({
+  id: z.string().regex(/^W[1-9]\d*$/),
+  title: z.string(),
+  url: z.url({ protocol: /^https?$/ }),
+  excerpt: z.string(),
+});
+
+export const CitationSchema = z.union([DocumentCitationSchema, WebCitationSchema]);
+
 export const ChatResponseSchema = z.object({
   answer: z.string(),
   evidence: z.array(EvidenceSchema),
   steps: z.number(),
   artifacts: z.array(ArtifactSchema).optional(),
   citations: z.array(CitationSchema).optional(),
+  save_warning: z.string().nullish(),
 });
 
 export const StepEventSchema = z.object({
@@ -74,6 +86,7 @@ export const FinalEventSchema = z.object({
   evidence: z.array(EvidenceSchema),
   steps: z.number(),
   citations: z.array(CitationSchema).optional(),
+  save_warning: z.string().optional(),
 });
 
 const TextDeltaEventSchema = z.object({

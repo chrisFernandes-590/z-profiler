@@ -117,6 +117,7 @@ export async function streamChat(
         evidence: event.evidence,
         steps: event.steps,
         citations: event.citations,
+        save_warning: event.save_warning,
       };
     }
   };

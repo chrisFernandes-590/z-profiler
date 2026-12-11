@@ -1,9 +1,22 @@
-import { useState } from "react";
-import { Download, Loader2 } from "lucide-react";
-import Markdown from "react-markdown";
+import { useState, type ComponentProps } from "react";
+import { Download, ExternalLink, Loader2 } from "lucide-react";
+import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { downloadArtifact } from "../api/artifacts";
 import type { Citation } from "../schemas/chat-schema";
+import { CodeBlock } from "./CodeBlock";
+
+function MarkdownCode({ node, children }: ComponentProps<"pre"> & ExtraProps) {
+  const code = node?.children[0];
+  if (code?.type !== "element" || code.tagName !== "code") return <pre>{children}</pre>;
+  const classes = code.properties.className;
+  const language = Array.isArray(classes)
+    ? classes.find((name) => typeof name === "string" && name.startsWith("language-"))
+    : undefined;
+  const name = typeof language === "string" ? language.slice("language-".length) : "";
+  const source = code.children.map((child) => child.type === "text" ? child.value : "").join("");
+  return <CodeBlock source={source} language={name} />;
+}
 
 interface MarkdownNode {
   type: string;
@@ -20,7 +33,7 @@ function remarkCitationLinks(targets: Map<string, string>) {
         linkCitations(child);
         return child;
       }
-      return child.value.split(/(\[S[1-9]\d*\])/g).filter(Boolean).map((value) => {
+      return child.value.split(/(\[[SW][1-9]\d*\])/g).filter(Boolean).map((value) => {
         const target = targets.get(value);
         const text = { type: "text", value };
         return target ? { type: "link", url: `#${target}`, children: [text] } : text;
@@ -43,7 +56,7 @@ export function MessageAnswer({
   const targets = new Map(citations.map(({ id }) => [`[${id}]`, `source-${messageId}-${id}`]));
   const sourceIds = new Set(targets.values());
 
-  async function download(citation: Citation) {
+  async function download(citation: Extract<Citation, { file_id: string }>) {
     setDownloading(citation.id);
     setDownloadError("");
     try {
@@ -62,6 +75,7 @@ export function MessageAnswer({
         <Markdown
           remarkPlugins={citations.length ? [remarkGfm, [remarkCitationLinks, targets]] : [remarkGfm]}
           components={{
+            pre: MarkdownCode,
             a({ node: _node, href, children, ...props }) {
               const target = href?.startsWith("#") ? href.slice(1) : "";
               if (!sourceIds.has(target)) return <a href={href} {...props}>{children}</a>;
@@ -98,24 +112,38 @@ export function MessageAnswer({
               className="rounded-badge border border-edge bg-surface px-3 py-2"
             >
               <summary className="cursor-pointer text-sm text-ink [overflow-wrap:anywhere]">
-                <span className="font-medium">[{citation.id}] {citation.filename}</span>
-                <span className="text-ink-secondary"> · {citation.location}</span>
+                <span className="font-medium">[{citation.id}] {"url" in citation ? citation.title : citation.filename}</span>
+                <span className="text-ink-secondary"> · {"url" in citation ? new URL(citation.url).hostname : citation.location}</span>
               </summary>
-              <blockquote className="mt-2 border-l-2 border-edge pl-3 text-sm leading-relaxed whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">
-                {citation.excerpt}
-              </blockquote>
-              <button
-                type="button"
-                className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-badge px-2 py-1 text-xs font-medium text-ink hover:bg-surface-subtle disabled:cursor-default"
-                aria-label={`Download ${citation.filename}`}
-                disabled={downloading !== null}
-                onClick={() => void download(citation)}
-              >
-                {downloading === citation.id
-                  ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  : <Download className="h-3.5 w-3.5" aria-hidden="true" />}
-                Download original
-              </button>
+              {citation.excerpt && (
+                <blockquote className="mt-2 border-l-2 border-edge pl-3 text-sm leading-relaxed whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">
+                  {citation.excerpt}
+                </blockquote>
+              )}
+              {"url" in citation ? (
+                <a
+                  href={citation.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-badge px-2 py-1 text-xs font-medium text-accent hover:bg-surface-subtle"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  Open source
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-badge px-2 py-1 text-xs font-medium text-ink hover:bg-surface-subtle disabled:cursor-default"
+                  aria-label={`Download ${citation.filename}`}
+                  disabled={downloading !== null}
+                  onClick={() => void download(citation)}
+                >
+                  {downloading === citation.id
+                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    : <Download className="h-3.5 w-3.5" aria-hidden="true" />}
+                  Download original
+                </button>
+              )}
             </details>
           ))}
           {downloadError && <p role="alert" className="text-xs text-danger">{downloadError}</p>}

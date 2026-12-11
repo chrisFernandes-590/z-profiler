@@ -1,272 +1,186 @@
-import { useEffect, useState } from "react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  Wrench,
-} from "lucide-react";
-import type { AgentStepEntry } from "../hooks/useChat";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { Check, ChevronDown, ExternalLink, FileText, Globe2, PenLine, Plug, Search, Wrench, X } from "lucide-react";
+import type { AgentStepEntry, StepStatus } from "../hooks/useChat";
+import { describeTool, type ActivityChip, type ActivityKind } from "./agent-activity";
+import "./agent-steps.css";
 
 interface AgentStepsProps {
   stepsLog: AgentStepEntry[];
   isStreaming: boolean;
   isError: boolean;
+  isWriting: boolean;
   debugMode: boolean;
+  startedAt?: number;
+  finishedAt?: number;
 }
 
-const THINKING_WORDS = [
-  "Fathoming",
-  "Mulling",
-  "Pondering",
-  "Ruminating",
-  "Deliberating",
-  "Synthesizing",
-  "Weighing",
-];
+const icons = { tool: Wrench, file: FileText, search: Search, app: Plug, reply: PenLine };
 
-const DONE_WORDS = [
-  "Fathomed",
-  "Mulled",
-  "Pondered",
-  "Ruminated",
-  "Deliberated",
-  "Synthesized",
-  "Weighed",
-];
-
-const TOOL_LABELS: Record<string, string> = {
-  get_portfolio: "Reading portfolio",
-  get_portfolio_summary: "Analyzing portfolio",
-  get_stock_price: "Checking market price",
-  calculate: "Running numbers",
-  report_gap: "Noting missing data",
-};
-
-function formatToolArgs(args?: Record<string, unknown>): string {
-  if (!args || Object.keys(args).length === 0) return "";
-  try {
-    return JSON.stringify(args);
-  } catch {
-    return "";
-  }
+function formatDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
-function getFriendlyToolLabel(tool?: string): string {
-  if (!tool) return "Working";
-  return TOOL_LABELS[tool] ?? tool.replaceAll("_", " ");
+function ElapsedTime({ startedAt, finishedAt }: { startedAt: number; finishedAt?: number }) {
+  const [elapsed, setElapsed] = useState(() => Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+
+  useEffect(() => {
+    if (finishedAt !== undefined) return;
+    const timer = window.setInterval(() => {
+      setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [startedAt, finishedAt]);
+
+  const seconds = finishedAt === undefined ? elapsed : Math.max(0, Math.floor((finishedAt - startedAt) / 1000));
+  return <span className="agent-activity-time">{formatDuration(seconds)}</span>;
 }
 
-function getDebugSummaryLabel(
-  stepsLog: AgentStepEntry[],
-  isStreaming: boolean,
-  isError: boolean,
-): string {
-  const stepEntries = stepsLog.filter((entry) => entry.kind === "step");
-  const toolEntries = stepsLog.filter((entry) => entry.kind === "tool");
+function ActivityChips({ items }: { items: ActivityChip[] }) {
+  const [showAll, setShowAll] = useState(false);
+  const id = useId();
+  const visibleCount = 4;
+  const hiddenCount = items.length - visibleCount;
 
-  if (isStreaming) {
-    const latestRunning = [...stepsLog]
-      .reverse()
-      .find((entry) => entry.status === "running");
-    if (latestRunning?.kind === "tool" && latestRunning.tool) {
-      return `Calling ${latestRunning.tool}...`;
-    }
-    if (latestRunning) {
-      return latestRunning.label;
-    }
-    return "Thinking...";
-  }
-
-  const stepCount = stepEntries.length || 1;
-  const toolCount = toolEntries.length;
-  const stepWord = stepCount === 1 ? "step" : "steps";
-  const toolWord = toolCount === 1 ? "tool" : "tools";
-
-  if (isError) {
-    return `Stopped after ${stepCount} ${stepWord}`;
-  }
-  if (toolCount === 0) {
-    return `${stepCount} ${stepWord}`;
-  }
-  return `${stepCount} ${stepWord} · Used ${toolCount} ${toolWord}`;
+  return (
+    <div className="agent-activity-chips">
+      <ul id={id} aria-label="Resources" className="agent-activity-resources">
+        {(showAll ? items : items.slice(0, visibleCount)).map((item) => {
+          const Icon = item.href ? Globe2 : icons[item.kind];
+          const content = (
+            <>
+              <Icon size={13} aria-hidden="true" />
+              <span>{item.label}</span>
+              {item.href && <ExternalLink size={11} className="agent-activity-external" aria-hidden="true" />}
+            </>
+          );
+          return (
+            <li key={`${item.kind}-${item.id}`} className="agent-activity-resource">
+              {item.href ? (
+                <a className="agent-activity-chip" href={item.href} target="_blank" rel="noopener noreferrer" title={item.label}>
+                  {content}
+                </a>
+              ) : (
+                <span className="agent-activity-chip" title={item.label}>{content}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          className="agent-activity-more"
+          aria-expanded={showAll}
+          aria-controls={id}
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? "Show fewer" : `+${hiddenCount} more`}
+        </button>
+      )}
+    </div>
+  );
 }
 
-function getClaudeSummaryLabel(
-  stepsLog: AgentStepEntry[],
-  isStreaming: boolean,
-  isError: boolean,
-  tick: number,
-): string {
-  if (isStreaming) {
-    const stepCount = stepsLog.filter((e) => e.kind === "step").length;
-    const idx = (tick + stepCount) % THINKING_WORDS.length;
-    return `${THINKING_WORDS[idx]}...`;
-  }
-
-  if (isError) {
-    return "Interrupted";
-  }
-
-  const idx = stepsLog.length % DONE_WORDS.length;
-  return DONE_WORDS[idx];
+function TimelineRow({ label, status, kind, chips, query, detail }: {
+  label: string;
+  status: StepStatus;
+  kind?: ActivityKind;
+  chips?: ActivityChip[];
+  query?: string;
+  detail?: ReactNode;
+}) {
+  const complete = status === "done" && kind === "reply";
+  const Icon = status === "error" ? X : complete ? Check : kind ? icons[kind] : null;
+  return (
+    <li className="agent-activity-row" data-status={status} data-complete={complete}>
+      <span className="agent-activity-node" aria-hidden="true">
+        {Icon ? <Icon size={13} strokeWidth={1.8} /> : <span className="agent-activity-dot" />}
+      </span>
+      <div className="agent-activity-row-content">
+        <span className="agent-activity-label">{label}</span>
+        {query && <p className="agent-activity-query">{query}</p>}
+        {chips && chips.length > 0 && <ActivityChips items={chips} />}
+        {detail && <div className="agent-activity-detail">{detail}</div>}
+      </div>
+    </li>
+  );
 }
 
 export function AgentSteps({
-  stepsLog,
-  isStreaming,
-  isError,
-  debugMode,
+  stepsLog, isStreaming, isError, isWriting, debugMode, startedAt, finishedAt,
 }: AgentStepsProps) {
-  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
-  const [tick, setTick] = useState(0);
+  const panelId = useId();
+  const [isExpanded, setIsExpanded] = useState(true);
 
-  useEffect(() => {
-    if (!isStreaming || debugMode) return;
-    const timer = window.setInterval(() => {
-      setTick((prev) => prev + 1);
-    }, 2200);
-    return () => window.clearInterval(timer);
-  }, [isStreaming, debugMode]);
+  if (!isStreaming && !isError && stepsLog.length === 0) return null;
 
-  const isExpanded = manualExpanded ?? (isStreaming || isError);
-
-  if (!isStreaming && stepsLog.length === 0) {
-    return null;
-  }
-
-  const summary = debugMode
-    ? getDebugSummaryLabel(stepsLog, isStreaming, isError)
-    : getClaudeSummaryLabel(stepsLog, isStreaming, isError, tick);
+  const title = isStreaming ? "Thinking" : isError ? "Interrupted" : startedAt === undefined ? "Activity" : "Thought for";
+  const entries = debugMode ? stepsLog : stepsLog.filter((entry) => entry.kind === "tool");
+  const latest = entries.at(-1);
+  const running = latest?.status === "running" ? latest : undefined;
+  const writing = isStreaming && isWriting;
+  const currentLabel = writing ? "Writing the reply" : stepsLog.length ? "Preparing the next step" : "Starting up";
+  const announcedLabel = !isStreaming
+    ? isError ? "Reply interrupted" : "Finished thinking"
+    : !writing && running?.kind === "tool" ? describeTool(running).label : currentLabel;
 
   return (
-    <div className="overflow-hidden rounded-panel border border-edge bg-step-card">
+    <section className="agent-activity" aria-label="Agent activity">
       <button
         type="button"
-        onClick={() => setManualExpanded(!isExpanded)}
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-subtle"
+        className="agent-activity-toggle"
+        aria-expanded={isExpanded}
+        aria-controls={panelId}
+        onClick={() => setIsExpanded(!isExpanded)}
       >
-        <span className="flex items-center gap-2">
-          {isStreaming ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
-          ) : isError ? (
-            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-danger" />
-          ) : (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-          )}
-          <span className="truncate">{summary}</span>
-        </span>
-        {isExpanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-        )}
+        <ChevronDown size={14} className="agent-activity-chevron" aria-hidden="true" />
+        <span>{title}</span>
+        {startedAt !== undefined && <ElapsedTime startedAt={startedAt} finishedAt={finishedAt} />}
       </button>
+      <span role="status" className="sr-only">{announcedLabel}</span>
+      <div id={panelId} className="agent-activity-disclosure" data-expanded={isExpanded} inert={!isExpanded}>
+        <div className="agent-activity-clip">
+          <ol className="agent-activity-timeline">
+            {entries.map((entry) => {
+              if (entry.kind === "step") {
+                return <TimelineRow key={entry.id} label={entry.label} status={entry.status} />;
+              }
 
-      {isExpanded && (
-        <div className="border-t border-edge px-3.5 py-2.5">
-          {stepsLog.length === 0 ? (
-            <div className="flex items-center gap-2 text-xs text-ink-muted">
-              <span className="h-step-dot w-step-dot rounded-full bg-accent animate-pulse" />
-              <span>
-                {debugMode
-                  ? "Starting agent loop..."
-                  : `${THINKING_WORDS[0]}...`}
-              </span>
-            </div>
-          ) : (
-            <ol className="space-y-2 border-l border-edge pl-3">
-              {stepsLog.map((entry) => {
-                if (entry.kind === "step") {
-                  const wordIdx = Math.max(entry.step - 1, 0);
-                  const stepLabel = debugMode
-                    ? entry.label
-                    : entry.status === "running"
-                      ? `${THINKING_WORDS[wordIdx % THINKING_WORDS.length]}...`
-                      : DONE_WORDS[wordIdx % DONE_WORDS.length];
-
-                  return (
-                    <li
-                      key={entry.id}
-                      className="flex items-center gap-2 text-xs text-ink-secondary"
-                    >
-                      <span
-                        className={`h-step-dot w-step-dot shrink-0 rounded-full ${
-                          entry.status === "running"
-                            ? "bg-accent animate-pulse"
-                            : entry.status === "error"
-                              ? "bg-danger"
-                              : "bg-ink-muted"
-                        }`}
-                      />
-                      <span className="font-medium text-ink">{stepLabel}</span>
-                    </li>
-                  );
-                }
-
-                const formattedArgs = formatToolArgs(entry.arguments);
-                const resultOk = entry.result?.ok;
-
-                if (!debugMode) {
-                  return (
-                    <li
-                      key={entry.id}
-                      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-                    >
-                      <Wrench className="h-3 w-3 shrink-0 text-ink-muted" />
-                      <span className="text-ink-secondary">
-                        {getFriendlyToolLabel(entry.tool)}
-                      </span>
-                      {entry.status === "running" && (
-                        <Loader2 className="h-3 w-3 animate-spin text-accent" />
-                      )}
-                      {entry.result && !resultOk && (
-                        <span className="rounded-badge bg-danger-bg px-1.5 py-0.5 text-danger">
-                          {entry.result.error || "Unavailable"}
-                        </span>
-                      )}
-                    </li>
-                  );
-                }
-
-                return (
-                  <li
-                    key={entry.id}
-                    className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-                  >
-                    <Wrench className="h-3 w-3 shrink-0 text-ink-muted" />
-                    <span className="text-ink-secondary">Calling tool</span>
-                    <code className="rounded-badge bg-code px-1.5 py-0.5 font-mono text-ink">
-                      {entry.tool}
-                      {formattedArgs ? `(${formattedArgs})` : "()"}
-                    </code>
-
-                    {entry.status === "running" && (
-                      <span className="inline-flex items-center gap-1 rounded-badge bg-accent-bg px-1.5 py-0.5 text-accent">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        <span>Running</span>
-                      </span>
-                    )}
-
-                    {entry.result && resultOk && (
-                      <span className="rounded-badge bg-success-bg px-1.5 py-0.5 text-success">
-                        {entry.result.source || "Done"}
-                      </span>
-                    )}
-
-                    {entry.result && !resultOk && (
-                      <span className="rounded-badge bg-danger-bg px-1.5 py-0.5 text-danger">
-                        {entry.result.error || "Failed"}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          )}
+              const activity = describeTool(entry);
+              const detail = entry.result && !entry.result.ok
+                ? entry.result.error || (entry.status === "error" ? "Tool failed" : "Unavailable")
+                : entry.status === "error" ? "Tool interrupted"
+                  : entry.tool === "web_search" && entry.result?.ok && !activity.chips.length
+                    ? "No web results found" : null;
+              return (
+                <TimelineRow
+                  key={entry.id}
+                  {...activity}
+                  status={entry.status}
+                  detail={debugMode ? (
+                    <>
+                      <code>{entry.tool}({JSON.stringify(entry.arguments ?? {})})</code>
+                      {detail || entry.result?.source ? <div>{detail || entry.result?.source}</div> : null}
+                    </>
+                  ) : detail}
+                />
+              );
+            })}
+            {isStreaming && (writing || !running) && (
+              <TimelineRow key="current" label={currentLabel} kind={writing ? "reply" : undefined} status="running" />
+            )}
+            {!isStreaming && (
+              <TimelineRow
+                key="current"
+                label={isError ? "Reply interrupted" : "Finished thinking"}
+                kind="reply"
+                status={isError ? "error" : "done"}
+              />
+            )}
+          </ol>
         </div>
-      )}
-    </div>
+      </div>
+    </section>
   );
 }

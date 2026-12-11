@@ -1,18 +1,21 @@
-import { Activity, AlertCircle } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import type { ChatMessage } from "../hooks/useChat";
 import { AgentSteps } from "./AgentSteps";
 import { ArtifactList } from "./ArtifactList";
 import { MessageAnswer } from "./MessageAnswer";
+import { ReplyFooter } from "./ReplyFooter";
 
 interface MessageListProps {
   messages: ChatMessage[];
   debugMode: boolean;
+  onRedo: (assistantId: string) => void;
+  isPending: boolean;
 }
 
-export function MessageList({ messages, debugMode }: MessageListProps) {
+export function MessageList({ messages, debugMode, onRedo, isPending }: MessageListProps) {
   return (
     <div className="space-y-8">
-      {messages.map((message) => {
+      {messages.map((message, index) => {
         if (message.role === "user") {
           return (
             <div key={message.id} className="flex justify-end">
@@ -29,18 +32,15 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
         const stepsLog = message.stepsLog ?? [];
 
         return (
-          <article key={message.id} aria-label="Z-Profiler reply" className="space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink-secondary">
-              <span className="grid size-6 place-items-center rounded-md bg-accent-bg text-accent">
-                <Activity className="size-3.5" aria-hidden="true" />
-              </span>
-              Z-Profiler
-            </div>
+          <article key={message.id} aria-label="Assistant reply" className="space-y-3">
             <AgentSteps
               stepsLog={stepsLog}
               isStreaming={isStreaming}
               isError={isError}
+              isWriting={isStreaming && Boolean(message.isWriting)}
               debugMode={debugMode}
+              startedAt={message.startedAt}
+              finishedAt={message.finishedAt}
             />
 
             {isError && message.errorMessage && (
@@ -58,7 +58,17 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
               />
             )}
 
-            {message.files?.length ? <ArtifactList files={message.files} layout="cards" sent /> : null}
+            {message.saveWarning && (
+              <p role="status" className="text-xs text-ink-secondary">{message.saveWarning}</p>
+            )}
+            {!isStreaming && (
+              <ReplyFooter
+                reply={message}
+                onRedo={() => onRedo(message.id)}
+                redoDisabled={isPending || index !== messages.length - 1
+                  || /^\s*(?:\/remember(?:\s|$)|remember that\s)/i.test(messages[index - 1]?.content ?? "")}
+              />
+            )}
           </article>
         );
       })}
