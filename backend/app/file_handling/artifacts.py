@@ -124,8 +124,9 @@ class ArtifactService:
                 artifact = _metadata(row)
                 if chat_id is not None:
                     self._link(connection, owner_id, chat_id, [file_id])
-                if self._rag and origin == "upload" and self._rag.enqueue_upload(
-                    connection, owner_id, file_id, filename, checksum
+                if (
+                    self._rag and chat_id is not None and origin == "upload"
+                    and self._rag.enqueue_upload(connection, owner_id, file_id, filename, checksum)
                 ):
                     artifact.index_status = "indexing"
                 # The metadata and its chat link become visible only after the object write.

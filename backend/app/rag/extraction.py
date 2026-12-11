@@ -49,6 +49,7 @@ class _Extraction:
     partial: bool = False
     remaining_chars: int = MAX_DOCUMENT_CHARS
     remaining_ocr: int = MAX_OCR_IMAGES
+    page_limit: int = MAX_PDF_PAGES
 
     def full(self) -> bool:
         return self.remaining_chars <= 0 or len(self.passages) >= MAX_PASSAGES
@@ -146,7 +147,7 @@ def _extract_pdf(data: bytes, result: _Extraction) -> None:
     try:
         with PDFIUM_LOCK:
             page_count = len(document)
-        for index in range(min(page_count, MAX_PDF_PAGES)):
+        for index in range(min(page_count, result.page_limit)):
             if result.full():
                 result.partial = True
                 break
@@ -173,7 +174,7 @@ def _extract_pdf(data: bytes, result: _Extraction) -> None:
                 result.partial = True
                 continue
             result.add(text, f"page {index + 1}")
-        result.partial |= page_count > MAX_PDF_PAGES
+        result.partial |= page_count > result.page_limit
     finally:
         with PDFIUM_LOCK:
             document.close()
@@ -288,13 +289,16 @@ def _extract_text(data: bytes, result: _Extraction) -> None:
     result.add(text, location)
 
 
-def extract_document(filename: str, data: bytes) -> ExtractedDocument:
+def extract_document(filename: str, data: bytes, *, preview: bool = False) -> ExtractedDocument:
     if not supports_indexing(filename) or len(data) > MAX_DOCUMENT_BYTES:
         raise DocumentUnavailable(
             "The document format or size is outside the indexing limits."
         )
 
-    result = _Extraction()
+    result = (
+        _Extraction(remaining_chars=4_000, remaining_ocr=0, page_limit=5)
+        if preview else _Extraction()
+    )
     suffix = PurePath(filename).suffix.lower()
     if suffix == ".pdf":
         _extract_pdf(data, result)

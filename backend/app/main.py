@@ -165,6 +165,13 @@ def chat_agent(req: ChatRequest, user_id: Annotated[str | None, Depends(current_
             if req.attachment_ids else []
         )
         images = [file for file in attached if is_image_attachment(file.filename, file.content_type)]
+        document_ids = [
+            file.id for file in attached
+            if file.origin == "upload" and not is_image_attachment(file.filename, file.content_type)
+            and supports_indexing(file.filename)
+        ]
+        if rag is not None and document_ids:
+            rag.prepare_chat(user_id, req.chat_id)
         if _GREETING.fullmatch(req.question):
             direct_reply = "Hello! How can I help?"
         elif images and len(images) == len(attached) and vision_provider is None:
@@ -194,14 +201,12 @@ def chat_agent(req: ChatRequest, user_id: Annotated[str | None, Depends(current_
             prompt += "\n" + VISION_PROMPT
 
         register_artifact_tools(registry, services.artifacts, user_id, req.chat_id)
-        document_ids = [
-            file.id for file in attached
-            if file.origin == "upload" and not is_image_attachment(file.filename, file.content_type)
-            and supports_indexing(file.filename)
-        ]
         if rag is not None and (document_ids or not attached):
-            rag.prepare_chat(user_id, req.chat_id)
-            registry.register(SearchChatFiles(rag, user_id, req.chat_id, document_ids))
+            if not attached:
+                rag.prepare_chat(user_id, req.chat_id)
+            registry.register(SearchChatFiles(
+                rag, user_id, req.chat_id, document_ids, read_file=services.artifacts.read,
+            ))
             if document_ids and not image_urls:
                 initial_tool = SEARCH_CHAT_FILES
             prompt += DOCUMENT_PROMPT

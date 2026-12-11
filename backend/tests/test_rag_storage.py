@@ -78,18 +78,21 @@ def test_document_indexing_recovers_and_search_is_scoped(store):
     distractor = artifacts.create(
         owner, "other.txt", "text/plain", b"A generic note about funds."
     )
+    assert artifacts.get(owner, file.id).index_status is None
+    assert original_index._claim() == (None, None)
     artifacts.attach(owner, chat, [file.id, distractor.id])
+    original_index.prepare_chat(owner, chat)
     assert artifacts.get(owner, file.id).index_status == "indexing"
-    assert original_index.search(owner, chat, "ZENX42.NS") == {
-        "passages": [],
-        "indexing": True,
-    }
+    pending = original_index.search(owner, chat, "ZENX42.NS")
+    assert pending["passages"] == []
+    assert pending["indexing"] is True
+    assert set(pending["pending_ids"]) == {file.id, distractor.id}
 
     abandoned, _ = original_index._claim()
     with connect() as conn:
         conn.execute(
             """
-            UPDATE public.z_profiler_rag_jobs SET available_at = CURRENT_TIMESTAMP - interval '1 second'
+            UPDATE public.z_profiler_rag_jobs SET available_at = CURRENT_TIMESTAMP - interval '1 day'
             WHERE owner_id = %s AND file_id = %s
             """,
             (owner, abandoned["file_id"]),
@@ -209,7 +212,7 @@ def test_duplicate_prefers_existing_index_and_preserves_legacy_copies(store):
     index = RagService(connect)
     artifacts = ArtifactService(connect, objects, index)
     body = b"Existing report text."
-    ready = artifacts.create(owner, "indexed.txt", "text/plain", body)
+    ready = artifacts.create(owner, "indexed.txt", "text/plain", body, chat_id=uuid4())
     job, _ = index._claim()
     with ThreadPoolExecutor(max_workers=1) as pool:
         index._process(pool, artifacts.read, job)

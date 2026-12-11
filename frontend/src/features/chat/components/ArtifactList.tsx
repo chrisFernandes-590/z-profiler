@@ -20,6 +20,7 @@ interface ArtifactActions {
 interface ArtifactListProps extends ArtifactActions {
   files: Artifact[];
   layout?: "rows" | "cards";
+  sent?: boolean;
   uploadPreviews?: { id: string; filename: string }[];
 }
 
@@ -73,24 +74,29 @@ function ArtifactListItem({
   onDelete,
   deletingId,
   layout,
+  sent,
 }: ArtifactActions & {
   file: Artifact;
   downloadingId: string | null;
   onDownload: (file: Artifact) => void;
   layout: "rows" | "cards";
+  sent: boolean;
 }) {
+  const indexable = file.origin === "upload" && /\.(pdf|docx|txt|md|markdown)$/i.test(file.filename);
+  const trackStatus = file.index_status === "indexing" || (sent && indexable && !file.index_status);
   const { data: liveStatus } = useQuery({
     queryKey: ["artifact-index-status", file.id],
     queryFn: async ({ signal }) => (await getArtifact(file.id, signal)).index_status ?? null,
-    enabled: file.index_status === "indexing",
+    enabled: trackStatus,
     staleTime: 7_000,
     refetchInterval: (query) => {
       const status = query.state.data;
-      if (status !== undefined && status !== "indexing") return false;
+      if (status != null && status !== "indexing") return false;
+      if (status === null && query.state.dataUpdateCount >= 5) return false;
       return query.state.status === "error" ? 15_000 : 7_000;
     },
   });
-  const indexStatus = file.index_status === "indexing" && liveStatus !== undefined
+  const indexStatus = trackStatus && liveStatus !== undefined
     ? liveStatus
     : file.index_status;
   const isAttached = attachAction?.attachedIds.has(file.id) ?? false;
@@ -129,6 +135,9 @@ function ArtifactListItem({
             {indexStatus === "ready" && <Check className="size-3" aria-hidden="true" />}
             {indexStatusLabels[indexStatus]}
           </p>
+        )}
+        {!indexStatus && indexable && onRemove && (
+          <p className="text-[0.6875rem] text-ink-muted">Indexes when sent</p>
         )}
       </li>
     );
@@ -203,7 +212,7 @@ function ArtifactListItem({
   );
 }
 
-export function ArtifactList({ files, layout = "rows", uploadPreviews = [], ...actions }: ArtifactListProps) {
+export function ArtifactList({ files, layout = "rows", sent = false, uploadPreviews = [], ...actions }: ArtifactListProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -231,6 +240,7 @@ export function ArtifactList({ files, layout = "rows", uploadPreviews = [], ...a
             downloadingId={downloadingId}
             onDownload={(file) => void download(file)}
             layout={layout}
+            sent={sent}
             {...actions}
           />
         ))}

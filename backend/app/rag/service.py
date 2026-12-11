@@ -157,24 +157,29 @@ class RagService:
     ) -> dict:
         args = (owner_id, chat_id, INDEX_VERSION, [file_id] if file_id is not None else file_ids)
         with self._connect() as conn:
-            indexing, searchable = conn.execute(
+            pending_ids, searchable = conn.execute(
                 """
-                SELECT COALESCE(bool_or(j.state IN ('queued', 'processing')), false),
+                SELECT array_agg(a.file_id ORDER BY a.created_at DESC)
+                        FILTER (WHERE j.state IN ('queued', 'processing')),
                     COALESCE(bool_or(j.state IN ('ready', 'partial')), false)
                 """ + _SCOPED_JOBS,
                 args,
             ).fetchone()
+        indexing = bool(pending_ids)
         if indexing:
             self.wake()
+        result = {"passages": [], "indexing": indexing}
+        if pending_ids:
+            result["pending_ids"] = pending_ids[:3]
         if not searchable:
-            return {"passages": [], "indexing": indexing}
+            return result
         vector, = embeddings.embed([query])
         with self._connect() as conn:
             with conn.cursor(row_factory=dict_row) as cursor:
                 passages = cursor.execute(
                     _SEARCH, (*args, json.dumps(vector, allow_nan=False), query)
                 ).fetchall()
-        return {"passages": passages, "indexing": indexing}
+        return {**result, "passages": passages}
 
     def start(self, read_file) -> None:
         self._stop.clear()

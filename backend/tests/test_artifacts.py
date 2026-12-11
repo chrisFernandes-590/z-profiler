@@ -343,9 +343,11 @@ def test_greeting_and_new_image_do_not_search_previous_document(
     def unexpected_retrieval(*args, **kwargs):
         pytest.fail("A greeting or image-only turn should not load document context.")
 
+    prepared = []
     monkeypatch.setattr(
         main.neon, "rag",
-        SimpleNamespace(prepare_chat=unexpected_retrieval, search=unexpected_retrieval),
+        SimpleNamespace(prepare_chat=lambda owner, chat: prepared.append((owner, str(chat))),
+                        search=unexpected_retrieval),
         raising=False,
     )
     chat_id = str(uuid4())
@@ -371,11 +373,37 @@ def test_greeting_and_new_image_do_not_search_previous_document(
     assert "can’t interpret images" in answer
     assert "project-design.md" not in answer
     assert provider.calls == []
+    assert prepared == [("alice", chat_id)]
     assert {
         file["id"] for file in artifact_api.get(
             "/files", params={"chat_id": chat_id}, headers=ALICE
         ).json()
     } == {str(document.id), str(image.id)}
+
+
+def test_chat_cites_document_preview_before_index_is_ready(artifact_api, monkeypatch):
+    from app import main
+
+    chat_id = uuid4()
+    excerpt = "The pilot runs in Pune for six weeks."
+    file = main.neon.artifacts.create("alice", "pilot.txt", "text/plain", excerpt.encode())
+
+    def search(owner, chat, query, *, file_ids):
+        assert (owner, chat, file_ids) == ("alice", chat_id, [file.id])
+        return {"indexing": True, "passages": [], "pending_ids": [file.id]}
+
+    monkeypatch.setattr(main.neon, "rag", SimpleNamespace(
+        prepare_chat=lambda *_: None, search=search,
+    ), raising=False)
+    provider = FakeProvider([final("The pilot runs in Pune for six weeks [S1].")])
+    monkeypatch.setattr(main, "provider", provider)
+    response = artifact_api.post("/chat", headers=ALICE, json={
+        "chat_id": str(chat_id), "attachment_ids": [str(file.id)],
+        "question": "Where does the pilot run?",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["citations"][0]["excerpt"] == excerpt
+    assert excerpt in provider.calls[0]["messages"][-1]["content"]
 
 
 @pytest.mark.parametrize(

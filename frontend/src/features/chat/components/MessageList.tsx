@@ -18,7 +18,7 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
             <div key={message.id} className="flex justify-end">
               <div className="min-w-0 max-w-[min(92%,36rem)] space-y-2 rounded-bubble rounded-br-sm border border-edge bg-surface-subtle px-4 py-3 text-sm leading-relaxed text-ink">
                 <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
-                {message.files?.length ? <ArtifactList files={message.files} layout="cards" /> : null}
+                {message.files?.length ? <ArtifactList files={message.files} layout="cards" sent /> : null}
               </div>
             </div>
           );
@@ -58,7 +58,7 @@ export function MessageList({ messages, debugMode }: MessageListProps) {
               />
             )}
 
-            {message.files?.length ? <ArtifactList files={message.files} layout="cards" /> : null}
+            {message.files?.length ? <ArtifactList files={message.files} layout="cards" sent /> : null}
           </article>
         );
       })}
